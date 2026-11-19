@@ -87,7 +87,8 @@ internal class TonRawTransactionBuilder(
     }
 
     suspend fun estimateFee(transfer: TransferEntity): TonFeeEstimate {
-        return estimateFee(transfer.toSignedMessage(true), listOf(transfer.gift), wholeTrace = transfer.isNft)
+        val nft = transfer.nftAddress?.let { NftTransfer(Address.parse(it), Address(transfer.destination)) }
+        return estimateFee(transfer.toSignedMessage(true), listOf(transfer.gift), nft)
     }
 
     suspend fun estimateFee(transfers: List<WalletTransfer>): TonFeeEstimate {
@@ -99,7 +100,7 @@ internal class TonRawTransactionBuilder(
     private suspend fun estimateFee(
         message: Cell,
         transfers: List<WalletTransfer>,
-        wholeTrace: Boolean = false,
+        nft: NftTransfer? = null,
     ): TonFeeEstimate {
         val attached = transfers.sumOf { BigInteger.valueOf(it.coins.coins.amount.toLong()) }
         // Headroom over the attached value, so the emulated wallet is never underfunded.
@@ -107,8 +108,12 @@ internal class TonRawTransactionBuilder(
         val params = listOf(EmulateMessageToWalletRequestParamsInner(sender.toRaw(), balance.toLongExact()))
         val emulated = api.estimateFee(message.base64(), params)
 
-        val fee = if (wholeTrace) emulated.traceFees else emulated.totalFees
-        return TonFeeEstimate(fee = fee, totalDebit = emulated.grossFee + attached)
+        val fee = if (nft != null) emulated.traceFees else emulated.totalFees
+        return TonFeeEstimate(
+            fee = fee,
+            totalDebit = emulated.grossFee + attached,
+            nftNotTransferred = nft != null && !emulated.trace.deliversNft(nft.item, sender, nft.recipient),
+        )
     }
 
     suspend fun signedTransaction(transfer: TransferEntity, fee: BigInteger): SignedRawTonTransaction {
@@ -194,6 +199,8 @@ internal class TonRawTransactionBuilder(
         val value: BigInteger,
         val isMax: Boolean,
     )
+
+    private class NftTransfer(val item: Address, val recipient: Address)
 
     companion object {
         private const val DEFAULT_TTL_SECONDS = 5 * 60L

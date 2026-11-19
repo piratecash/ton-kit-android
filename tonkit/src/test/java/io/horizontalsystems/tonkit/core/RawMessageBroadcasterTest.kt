@@ -14,7 +14,12 @@ import io.horizontalsystems.tonkit.models.RawMessageBroadcastMetadata
 import io.horizontalsystems.tonkit.models.RawMessageBroadcastStatus
 import io.horizontalsystems.tonkit.storage.RawMessageBroadcastDao
 import io.horizontalsystems.tonkit.storage.RawMessageBroadcastRecord
+import io.tonapi.models.AccountAddress
+import io.tonapi.models.AccountStatus
 import io.tonapi.models.EmulateMessageToWalletRequestParamsInner
+import io.tonapi.models.Trace
+import io.tonapi.models.Transaction
+import io.tonapi.models.TransactionType
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -480,7 +485,7 @@ internal class FakeApi(
         params: List<EmulateMessageToWalletRequestParamsInner>?,
     ): EmulatedFee {
         guard()
-        return EmulatedFee(BigInteger.ZERO, BigInteger.ZERO, BigInteger.ZERO)
+        return EmulatedFee(BigInteger.ZERO, BigInteger.ZERO, BigInteger.ZERO, emptyTrace)
     }
 
     override suspend fun getAccount(address: Address): Account = error("Not used")
@@ -510,3 +515,13 @@ internal class FakeApi(
         throwOnAnyCall?.let { throw it }
     }
 }
+
+private val emptyTrace = Trace(
+    transaction = Transaction(
+        hash = "", lt = 0, account = AccountAddress("0:" + "00".repeat(32), isScam = false, isWallet = true),
+        success = true, utime = 0, origStatus = AccountStatus.active, endStatus = AccountStatus.active,
+        totalFees = 0, endBalance = 0, transactionType = TransactionType.TransOrd, stateUpdateOld = "",
+        stateUpdateNew = "", outMsgs = emptyList(), block = "", aborted = false, destroyed = false, raw = "",
+    ),
+    interfaces = emptyList(),
+)

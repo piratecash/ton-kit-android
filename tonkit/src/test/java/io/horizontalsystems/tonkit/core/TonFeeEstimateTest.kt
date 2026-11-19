@@ -30,7 +30,7 @@ class TonFeeEstimateTest {
     private val jettonWallet = Address.parse("0:" + "3c".repeat(32))
     private val nft = Address.parse("0:" + "4d".repeat(32))
     private val emulateRequests = mutableListOf<String>()
-    private val account = """{"address":"0:${"11".repeat(32)}","is_scam":false,"is_wallet":true}"""
+    private val walletAccount = "0:" + "11".repeat(32)
 
     @Test
     fun estimateFee_jettonTransfer_debitsGrossFeePlusTransferPrice() = runBlocking {
@@ -125,22 +125,40 @@ class TonFeeEstimateTest {
     private fun trace(actionPhase: String?, children: List<String> = emptyList()): String =
         """{"trace":${traceNode(TOTAL_FEES, actionPhase, children)},""" +
             """"risk":{"transfer_all_remaining_balance":false,"ton":0,"jettons":[],"nfts":[]},""" +
-            """"event":{"event_id":"e","account":$account,"timestamp":1,"actions":[],"is_scam":false,"lt":1,""" +
+            """"event":{"event_id":"e","account":${account(walletAccount)},"timestamp":1,"actions":[],"is_scam":false,"lt":1,""" +
             """"in_progress":false,"extra":0}}"""
 
-    private fun traceNode(fees: Long, actionPhase: String? = null, children: List<String> = emptyList()): String {
+    private fun traceNode(
+        fees: Long,
+        actionPhase: String? = null,
+        children: List<String> = emptyList(),
+        address: String = walletAccount,
+        inOp: String? = null,
+    ): String {
         val phase = actionPhase?.let { ""","action_phase":$it""" }.orEmpty()
+        val inMsg = inOp?.let { ""","in_msg":{"msg_type":"int_msg","hash":"m","created_lt":1,"ihr_disabled":true,"bounce":false,"bounced":false,""" +
+            """"value":0,"fwd_fee":0,"ihr_fee":0,"import_fee":0,"created_at":1,"op_code":"$it"}""" }.orEmpty()
         val nested = if (children.isEmpty()) "" else ""","children":[${children.joinToString(",")}]"""
-        return """{"transaction":{"hash":"h","lt":1,"account":$account,"success":true,"utime":1,""" +
+        return """{"transaction":{"hash":"h","lt":1,"account":${account(address)},"success":true,"utime":1,""" +
             """"orig_status":"active","end_status":"active","total_fees":$fees,"end_balance":0,""" +
             """"transaction_type":"TransOrd","state_update_old":"","state_update_new":"","out_msgs":[],""" +
-            """"block":"","aborted":false,"destroyed":false,"raw":""$phase},"interfaces":[]$nested}"""
+            """"block":"","aborted":false,"destroyed":false,"raw":""$phase$inMsg},"interfaces":[]$nested}"""
     }
 
+    private fun account(address: String) = """{"address":"$address","is_scam":false,"is_wallet":true}"""
+
+    // An NFT item that hands itself to the recipient: ownership_assigned is its only outgoing message.
     private fun nestedTrace() = listOf(
-        traceNode(NFT_CONTRACT_FEES, children = listOf(traceNode(NOTIFICATION_FEES))),
+        traceNode(
+            NFT_CONTRACT_FEES,
+            address = nft.toRaw(),
+            inOp = "0x5fcc3d14",
+            children = listOf(traceNode(NOTIFICATION_FEES, address = recipientRaw, inOp = "0x05138d91")),
+        ),
         traceNode(EXCESS_FEES),
     )
+
+    private val recipientRaw get() = Address(recipient.addrStd).toRaw()
 
     private fun Long.big(): BigInteger = BigInteger.valueOf(this)
 

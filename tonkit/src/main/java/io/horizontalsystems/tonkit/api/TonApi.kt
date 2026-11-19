@@ -120,6 +120,7 @@ class TonApi(val network: Network, okHttpClient: OkHttpClient) : IApi {
             totalFees = BigInteger.valueOf(transaction.totalFees),
             grossFee = BigInteger.valueOf(transaction.totalFees + actionPhase.fwdFees - actionPhase.totalFees),
             traceFees = BigInteger.valueOf(trace.feesWithChildren()),
+            trace = trace,
         )
     }
 
