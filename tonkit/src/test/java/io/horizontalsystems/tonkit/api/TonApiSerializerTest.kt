@@ -2,6 +2,7 @@ package io.horizontalsystems.tonkit.api
 
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.models.Action
+import io.horizontalsystems.tonkit.models.EmulationRisk
 import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.Jetton
 import io.horizontalsystems.tonkit.models.JettonVerificationType
@@ -11,6 +12,7 @@ import io.tonapi.models.AccountEvents
 import io.tonapi.models.AccountStatus
 import io.tonapi.models.JettonsBalances
 import io.tonapi.models.MessageConsequences
+import io.tonapi.models.Risk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -221,6 +223,46 @@ class TonApiSerializerTest {
         assertTrue(consequences.event.inProgress)
     }
 
+    @Test
+    fun emulateMessageToWallet_riskWithJettonAndNft_mapsToEmulationRisk() {
+        val risk = EmulationRisk.fromApi(
+            parse<Risk>(
+                """
+                {
+                  "transfer_all_remaining_balance": false,
+                  "ton": 100000000,
+                  "jettons": [{
+                    "quantity": "1500000",
+                    "wallet_address": {"address": "$JETTON_WALLET", "is_scam": false, "is_wallet": false},
+                    "jetton": {
+                      "address": "$JETTON_MASTER",
+                      "name": "Tether USD",
+                      "symbol": "USDT",
+                      "decimals": 6,
+                      "image": "https://example.com/usdt.png",
+                      "verification": "whitelist"
+                    }
+                  }],
+                  "nfts": [{
+                    "address": "$NFT",
+                    "index": 7,
+                    "verified": true,
+                    "metadata": {"name": "Item"},
+                    "approved_by": [],
+                    "trust": "none"
+                  }]
+                }
+                """
+            )
+        )
+
+        val jetton = risk.jettons.single()
+        assertEquals(BigInteger("1500000"), jetton.amount)
+        assertEquals(Address.parse(JETTON_MASTER), jetton.jetton.address)
+        assertEquals(6, jetton.jetton.decimals)
+        assertEquals(listOf(Address.parse(NFT)), risk.nfts)
+    }
+
     private inline fun <reified T> parse(json: String): T =
         requireNotNull(Serializer.moshi.adapter(T::class.java).fromJson(json.trimIndent()))
 
@@ -230,5 +272,6 @@ class TonApiSerializerTest {
         const val JETTON_MASTER = "0:3333333333333333333333333333333333333333333333333333333333333333"
         const val JETTON_WALLET = "0:4444444444444444444444444444444444444444444444444444444444444444"
         const val OTHER_JETTON_WALLET = "0:5555555555555555555555555555555555555555555555555555555555555555"
+        const val NFT = "0:6666666666666666666666666666666666666666666666666666666666666666"
     }
 }

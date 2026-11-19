@@ -4,18 +4,20 @@ import com.tonapps.blockchain.ton.extensions.base64
 import com.tonapps.wallet.data.account.entities.WalletEntity
 import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import io.horizontalsystems.tonkit.api.TonApi
+import io.horizontalsystems.tonkit.models.EmulationRisk
 import io.horizontalsystems.tonkit.models.Event
+import io.horizontalsystems.tonkit.models.TransactionDetails
 import org.ton.cell.Cell
 import org.ton.contract.wallet.WalletTransfer
 import kotlin.math.min
 
 class TransactionSigner(private val api: TonApi) {
 
-    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet.FullAccess): Event {
+    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet.FullAccess): TransactionDetails {
         return emulate(request, tonWallet.walletEntity(api.network))
     }
 
-    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet.ExternalSigner): Event {
+    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet.ExternalSigner): TransactionDetails {
         return emulate(request, tonWallet.walletEntity(api.network))
     }
 
@@ -37,12 +39,12 @@ class TransactionSigner(private val api: TonApi) {
         return tonWallet.deviceSigner.signedMessage(walletEntity.contract, transaction).base64()
     }
 
-    private suspend fun emulate(request: SendRequestEntity, wallet: WalletEntity): Event {
+    private suspend fun emulate(request: SendRequestEntity, wallet: WalletEntity): TransactionDetails {
         val seqno = api.getAccountSeqno(wallet.accountId)
         val cell = wallet.signedMessage(seqno, getSafeValidUntil(request.validUntil), request.transfers, true)
 
         val emulated = api.emulate(cell, wallet.testnet)
-        return Event.fromApi(emulated.event)
+        return TransactionDetails(Event.fromApi(emulated.event), EmulationRisk.fromApi(emulated.risk))
     }
 
     private suspend fun TransactionSigner.getSafeValidUntil(validUntil: Long): Long {

@@ -24,6 +24,7 @@ import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
 import io.horizontalsystems.tonkit.models.TonFeeEstimate
+import io.horizontalsystems.tonkit.models.TransactionDetails
 import io.horizontalsystems.databasenaming.DatabaseNameResolver
 import io.horizontalsystems.sqlcipher.room.DatabaseKeyMismatchException
 import io.horizontalsystems.sqlcipher.room.DatabaseMigrationConflictException
@@ -301,7 +302,7 @@ class TonKit internal constructor(
         is TonWallet.WatchOnly -> error("Check failed.")
     }
 
-    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet): Event = when (tonWallet) {
+    suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet): TransactionDetails = when (tonWallet) {
         is TonWallet.FullAccess -> transactionSigner.getDetails(request, tonWallet)
         is TonWallet.ExternalSigner -> transactionSigner.getDetails(request, tonWallet)
         is TonWallet.WatchOnly -> error("Check failed.")
