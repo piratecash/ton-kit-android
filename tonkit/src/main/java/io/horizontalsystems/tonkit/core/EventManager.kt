@@ -32,8 +32,18 @@ class EventManager(
         MutableStateFlow<SyncState>(SyncState.NotSynced(TonKit.SyncError.NotStarted))
     val syncStateFlow = _syncStateFlow.asStateFlow()
 
-    suspend fun events(tagQuery: TagQuery, beforeLt: Long?, limit: Int?): List<Event> {
-        return dao.events(tagQuery, beforeLt, limit ?: 100)
+    suspend fun events(
+        tagQuery: TagQuery,
+        beforeLt: Long?,
+        limit: Int?,
+        sinceTimestamp: Long? = null,
+        untilTimestamp: Long? = null,
+    ): List<Event> {
+        return dao.events(tagQuery, beforeLt, limit ?: 100, sinceTimestamp, untilTimestamp)
+    }
+
+    suspend fun oldestEventTimestamp(tagQuery: TagQuery): Long? {
+        return dao.oldestTimestamp(tagQuery)
     }
 
     fun eventFlow(tagQuery: TagQuery): Flow<EventInfo> {

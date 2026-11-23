@@ -119,8 +119,18 @@ class TonKit internal constructor(
         }
     }
 
-    suspend fun events(tagQuery: TagQuery, beforeLt: Long? = null, limit: Int? = null): List<Event> {
-        return eventManager.events(tagQuery, beforeLt, limit)
+    suspend fun events(
+        tagQuery: TagQuery,
+        beforeLt: Long? = null,
+        limit: Int? = null,
+        sinceTimestamp: Long? = null,
+        untilTimestamp: Long? = null,
+    ): List<Event> {
+        return eventManager.events(tagQuery, beforeLt, limit, sinceTimestamp, untilTimestamp)
+    }
+
+    suspend fun oldestEventTimestamp(tagQuery: TagQuery): Long? {
+        return eventManager.oldestEventTimestamp(tagQuery)
     }
 
     fun eventFlow(tagQuery: TagQuery): Flow<EventInfo> {
