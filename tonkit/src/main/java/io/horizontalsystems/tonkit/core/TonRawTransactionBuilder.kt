@@ -14,12 +14,15 @@ import io.horizontalsystems.tonkit.models.TonFeeEstimate
 import io.tonapi.models.EmulateMessageToWalletRequestParamsInner
 import org.ton.cell.Cell
 import org.ton.contract.wallet.WalletTransfer
+import org.ton.kotlin.crypto.PrivateKeyEd25519
+import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
 internal class TonRawTransactionBuilder(
     private val api: IApi,
     private val wallet: WalletEntity,
     private val deviceSigner: TonTransactionDeviceSigner? = null,
+    private val commentPrivateKey: PrivateKeyEd25519? = null,
 ) {
     val sender = wallet.senderAddress
 
@@ -29,6 +32,7 @@ internal class TonRawTransactionBuilder(
         comment: String?,
         seqno: Int? = null,
         validUntil: Long? = null,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TransferEntity {
         val amountData = amount.data()
 
@@ -37,6 +41,7 @@ internal class TonRawTransactionBuilder(
             isMax = amountData.isMax,
             recipient = recipient,
             comment = comment,
+            encryptCommentFor = encryptCommentFor,
             walletAddress = sender.toRaw(),
             isTon = true,
             seqno = seqno,
@@ -51,12 +56,14 @@ internal class TonRawTransactionBuilder(
         comment: String?,
         seqno: Int? = null,
         validUntil: Long? = null,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TransferEntity {
         return transfer(
             value = amount,
             isMax = false,
             recipient = recipient,
             comment = comment,
+            encryptCommentFor = encryptCommentFor,
             walletAddress = jettonWallet.toRaw(),
             isTon = false,
             seqno = seqno,
@@ -70,12 +77,14 @@ internal class TonRawTransactionBuilder(
         comment: String?,
         seqno: Int? = null,
         validUntil: Long? = null,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TransferEntity {
         return transfer(
             value = BigInteger.valueOf(NFT_TRANSFER_ATTACHED),
             isMax = false,
             recipient = recipient,
             comment = comment,
+            encryptCommentFor = encryptCommentFor,
             walletAddress = sender.toRaw(),
             isTon = true,
             seqno = seqno,
@@ -149,6 +158,7 @@ internal class TonRawTransactionBuilder(
         isMax: Boolean,
         recipient: FriendlyAddress,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519?,
         walletAddress: String,
         isTon: Boolean,
         seqno: Int? = null,
@@ -167,11 +177,24 @@ internal class TonRawTransactionBuilder(
             .setMax(isMax)
             .setDestination(recipient.addrStd)
             .setBounceable(bounceable)
-            .setComment(comment)
+            .setComment(comment, encryptCommentFor)
             .setValidUntil(resolvedValidUntil)
             .setToken(BalanceEntity(isTon, walletAddress))
             .apply { nftAddress?.let { setNftAddress(it) } }
             .build()
+    }
+
+    private fun TransferEntity.Builder.setComment(comment: String?, encryptFor: PublicKeyEd25519?) =
+        when {
+            encryptFor == null -> setComment(comment)
+            comment.isNullOrBlank() -> setComment(null)
+            else -> setEncryptedComment(encryptedComment(comment, encryptFor))
+        }
+
+    private fun encryptedComment(comment: String, recipientKey: PublicKeyEd25519): Cell {
+        val privateKey = commentPrivateKey ?: throw TonKit.WalletError.CommentEncryptionUnavailable
+        if (comment.toByteArray().size > MAX_ENCRYPTED_COMMENT_BYTES) throw TonKit.WalletError.InvalidComment
+        return CommentEncryption.encrypt(comment, privateKey, recipientKey, sender)
     }
 
     private suspend fun safeTimeout(ttl: Long = DEFAULT_TTL_SECONDS): Long {
@@ -207,6 +230,7 @@ internal class TonRawTransactionBuilder(
         private const val MILLIS_IN_SECOND = 1000L
         private const val EMULATED_BALANCE = 1_000_000_000L
         private const val NFT_TRANSFER_ATTACHED = 50_000_000L
+        private const val MAX_ENCRYPTED_COMMENT_BYTES = 960
     }
 }
 

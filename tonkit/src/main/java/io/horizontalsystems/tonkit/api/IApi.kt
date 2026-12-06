@@ -21,6 +21,8 @@ interface IApi {
         limit: Int,
     ): List<Event>
     suspend fun getAccountSeqno(address: Address): Int
+    /** Hex ed25519 key; throws [io.tonapi.infrastructure.ClientException] with 404 while the wallet is not activated. */
+    suspend fun getAccountPublicKey(address: Address): String
     suspend fun getJettonInfo(address: Address): Jetton
     suspend fun getRawTime(): Int
     suspend fun estimateFee(boc: String, params: List<EmulateMessageToWalletRequestParamsInner>?): EmulatedFee

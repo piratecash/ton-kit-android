@@ -32,6 +32,10 @@ sealed interface TonWallet {
             version = version,
         )
 
+        /** Null for a signer that never exposes its key, such as a card. */
+        internal val commentPrivateKey: PrivateKeyEd25519?
+            get() = (hashSigner as? PrivateKeyHashSigner)?.privateKey
+
         internal fun walletEntity(network: Network) = walletEntity(publicKeyEd25519, hashSigner, version, network)
 
         override fun address(network: Network) = walletEntity(network).senderAddress

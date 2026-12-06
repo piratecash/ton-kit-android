@@ -95,6 +95,10 @@ class TonApi(val network: Network, okHttpClient: OkHttpClient) : IApi {
         walletApi.getAccountSeqno(address).seqno
     }
 
+    override suspend fun getAccountPublicKey(address: Address): String = withContext(Dispatchers.IO) {
+        accountsApi.getAccountPublicKey(address.toRaw()).publicKey
+    }
+
     override suspend fun getJettonInfo(address: Address): Jetton = withContext(Dispatchers.IO) {
         val jettonInfo = jettonsApi.getJettonInfo(address.toRaw())
         Jetton.fromJettonInfo(jettonInfo)

@@ -440,10 +440,13 @@ internal class FakeApi(
     private val seqnoDelayMillis: List<Long> = listOf(0),
     private val sendDelayMillis: Long = 0,
     private val throwOnAnyCall: Throwable? = null,
+    private val publicKey: String? = null,
+    private val publicKeyError: Throwable? = null,
 ) : IApi {
     var sendCalls = 0
         private set
     val sentBocs = mutableListOf<String>()
+    val estimatedBocs = mutableListOf<String>()
     private var transactionExistsCalls = 0
     private var seqnoCalls = 0
 
@@ -485,7 +488,14 @@ internal class FakeApi(
         params: List<EmulateMessageToWalletRequestParamsInner>?,
     ): EmulatedFee {
         guard()
+        estimatedBocs += boc
         return EmulatedFee(BigInteger.ZERO, BigInteger.ZERO, BigInteger.ZERO, emptyTrace)
+    }
+
+    override suspend fun getAccountPublicKey(address: Address): String {
+        guard()
+        publicKeyError?.let { throw it }
+        return publicKey ?: error("Not used")
     }
 
     override suspend fun getAccount(address: Address): Account = error("Not used")

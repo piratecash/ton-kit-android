@@ -19,6 +19,7 @@ internal class FixtureApi(var jettonBalances: List<JettonBalance>) : IApi {
         if (beforeLt == null && startTimestamp == null) listOf(TonV2Fixture.event) else emptyList()
 
     override suspend fun getAccountSeqno(address: Address): Int = error("Not used")
+    override suspend fun getAccountPublicKey(address: Address): String = error("Not used")
     override suspend fun getJettonInfo(address: Address): Jetton = error("Not used")
     override suspend fun getRawTime(): Int = error("Not used")
     override suspend fun estimateFee(

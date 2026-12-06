@@ -13,6 +13,7 @@ import io.horizontalsystems.tonkit.api.RateLimitInterceptor
 import io.horizontalsystems.tonkit.api.TonApi
 import io.horizontalsystems.tonkit.api.TonApiListener
 import io.horizontalsystems.tonkit.models.DnsExpiringItem
+import io.horizontalsystems.tonkit.models.EncryptedComment
 import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.EventInfo
 import io.horizontalsystems.tonkit.models.Jetton
@@ -20,6 +21,7 @@ import io.horizontalsystems.tonkit.models.Network
 import io.horizontalsystems.tonkit.models.NftItem
 import io.horizontalsystems.tonkit.models.RawMessageBroadcastMetadata
 import io.horizontalsystems.tonkit.models.RawMessageBroadcastResult
+import io.horizontalsystems.tonkit.models.RecipientCommentKey
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
@@ -38,6 +40,7 @@ import io.horizontalsystems.tonkit.storage.resolvedKitDatabaseName
 import io.horizontalsystems.tonkit.storage.requireValidDatabaseKey
 import io.horizontalsystems.tonkit.storage.requireValidKitDatabase
 import io.horizontalsystems.tonkit.storage.tonKitNamespace
+import io.tonapi.infrastructure.ClientException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +54,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.bytestring.ByteString
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import okhttp3.logging.HttpLoggingInterceptor.Level
+import org.ton.kotlin.crypto.PrivateKeyEd25519
+import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
 class TonKit internal constructor(
@@ -68,9 +74,12 @@ class TonKit internal constructor(
     val network: Network,
     private val transactionSigner: TransactionSigner,
     private val api: IApi,
+    private val commentPrivateKey: PrivateKeyEd25519? = null,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     val receiveAddress get() = address
+
+    val canUseEncryptedComments get() = commentPrivateKey != null
 
     val syncStateFlow by accountManager::syncStateFlow
     val accountFlow by accountManager::accountFlow
@@ -154,8 +163,9 @@ class TonKit internal constructor(
         recipient: FriendlyAddress,
         amount: SendAmount,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
-        return transactionSender?.estimateFee(recipient, amount, comment)
+        return transactionSender?.estimateFee(recipient, amount, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -164,8 +174,9 @@ class TonKit internal constructor(
         recipient: FriendlyAddress,
         amount: BigInteger,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
-        return transactionSender?.estimateFee(jettonWallet, recipient, amount, comment)
+        return transactionSender?.estimateFee(jettonWallet, recipient, amount, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -173,8 +184,9 @@ class TonKit internal constructor(
         nft: Address,
         recipient: FriendlyAddress,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
-        return transactionSender?.estimateFee(nft, recipient, comment)
+        return transactionSender?.estimateFee(nft, recipient, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -182,8 +194,13 @@ class TonKit internal constructor(
         return transactionSender?.estimateFee(request) ?: throw WalletError.WatchOnly
     }
 
-    suspend fun send(recipient: FriendlyAddress, amount: SendAmount, comment: String?) {
-        transactionSender?.send(recipient, amount, comment) ?: throw WalletError.WatchOnly
+    suspend fun send(
+        recipient: FriendlyAddress,
+        amount: SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ) {
+        transactionSender?.send(recipient, amount, comment, encryptCommentFor) ?: throw WalletError.WatchOnly
     }
 
     suspend fun send(
@@ -191,8 +208,9 @@ class TonKit internal constructor(
         recipient: FriendlyAddress,
         amount: BigInteger,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        transactionSender?.send(jettonWallet, recipient, amount, comment)
+        transactionSender?.send(jettonWallet, recipient, amount, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -200,8 +218,9 @@ class TonKit internal constructor(
         nft: Address,
         recipient: FriendlyAddress,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        transactionSender?.send(nft, recipient, comment)
+        transactionSender?.send(nft, recipient, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -213,8 +232,9 @@ class TonKit internal constructor(
         recipient: FriendlyAddress,
         amount: SendAmount,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
-        return transactionSender?.signedTonTransaction(recipient, amount, comment)
+        return transactionSender?.signedTonTransaction(recipient, amount, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -223,8 +243,9 @@ class TonKit internal constructor(
         recipient: FriendlyAddress,
         amount: BigInteger,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
-        return transactionSender?.signedJettonTransaction(jettonWallet, recipient, amount, comment)
+        return transactionSender?.signedJettonTransaction(jettonWallet, recipient, amount, comment, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -236,8 +257,10 @@ class TonKit internal constructor(
         seqno: Int,
         validUntil: Long,
         fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
-        return transactionSender?.signedTonTransaction(recipient, amount, comment, seqno, validUntil, fee)
+        return transactionSender
+            ?.signedTonTransaction(recipient, amount, comment, seqno, validUntil, fee, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
 
@@ -250,11 +273,22 @@ class TonKit internal constructor(
         seqno: Int,
         validUntil: Long,
         fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
         return transactionSender
-            ?.signedJettonTransaction(jettonWallet, recipient, amount, comment, seqno, validUntil, fee)
+            ?.signedJettonTransaction(jettonWallet, recipient, amount, comment, seqno, validUntil, fee, encryptCommentFor)
             ?: throw WalletError.WatchOnly
     }
+
+    /** Throws on any failure: missing key, unsupported type, malformed or forged cipher text. */
+    fun decryptComment(comment: EncryptedComment, senderAddress: Address): String {
+        val key = commentPrivateKey ?: throw WalletError.CommentEncryptionUnavailable
+        return CommentEncryption.decrypt(comment, key, senderAddress)
+    }
+
+    /** Transport and server errors are thrown. */
+    suspend fun recipientCommentKey(recipient: FriendlyAddress): RecipientCommentKey =
+        recipientCommentKey(api, Address(recipient.addrStd), commentPrivateKey)
 
     suspend fun getAccountSeqno(): Int =
         transactionSender?.getAccountSeqno() ?: throw WalletError.WatchOnly
@@ -332,6 +366,8 @@ class TonKit internal constructor(
 
     sealed class WalletError : Error() {
         data object WatchOnly : WalletError()
+        data object CommentEncryptionUnavailable : WalletError()
+        data object InvalidComment : WalletError()
     }
 
 //    enum SendAmount {
@@ -340,7 +376,32 @@ class TonKit internal constructor(
 //    }
 
     companion object {
+        private const val HTTP_NOT_FOUND = 404
+
         private fun kitLogger(network: Network) = Logger.withTag("TonKit:${network.name}")
+
+        internal suspend fun recipientCommentKey(
+            api: IApi,
+            recipient: Address,
+            privateKey: PrivateKeyEd25519?,
+        ): RecipientCommentKey {
+            privateKey ?: return RecipientCommentKey.Unsupported
+            val hexKey = try {
+                api.getAccountPublicKey(recipient)
+            } catch (error: ClientException) {
+                return when (error.statusCode) {
+                    HTTP_NOT_FOUND -> RecipientCommentKey.NotActivated
+                    else -> RecipientCommentKey.Unsupported
+                }
+            }
+            return try {
+                val key = PublicKeyEd25519(ByteString(hexKey.hexToByteArray()))
+                CommentEncryption.sharedSecret(privateKey, key)
+                RecipientCommentKey.Available(key)
+            } catch (error: Exception) {
+                RecipientCommentKey.Unsupported
+            }
+        }
 
         internal fun buildOkHttpClient(
             logger: Logger,
@@ -431,6 +492,7 @@ class TonKit internal constructor(
                 network,
                 transactionSigner,
                 api,
+                (tonWallet as? TonWallet.FullAccess)?.commentPrivateKey,
             )
         }
 

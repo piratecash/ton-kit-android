@@ -7,6 +7,7 @@ import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Network
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
 import io.horizontalsystems.tonkit.models.TonFeeEstimate
+import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
 class TransactionSender private constructor(
@@ -14,7 +15,7 @@ class TransactionSender private constructor(
     private val rawTransactionBuilder: TonRawTransactionBuilder,
 ) {
     constructor(api: IApi, tonWallet: TonWallet.FullAccess, network: Network) :
-        this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network)))
+        this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network), null, tonWallet.commentPrivateKey))
 
     internal constructor(api: IApi, tonWallet: TonWallet.ExternalSigner, network: Network) :
         this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network), tonWallet.deviceSigner))
@@ -22,10 +23,11 @@ class TransactionSender private constructor(
     suspend fun estimateFee(
         recipient: FriendlyAddress,
         amount: TonKit.SendAmount,
-        comment: String?
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
         return rawTransactionBuilder.estimateFee(
-            rawTransactionBuilder.tonTransfer(recipient, amount, comment)
+            rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
         )
     }
 
@@ -33,10 +35,13 @@ class TransactionSender private constructor(
         jettonWallet: Address,
         recipient: FriendlyAddress,
         amount: BigInteger,
-        comment: String?
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
         return rawTransactionBuilder.estimateFee(
-            rawTransactionBuilder.jettonTransfer(jettonWallet, recipient, amount, comment)
+            rawTransactionBuilder.jettonTransfer(
+                jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
+            )
         )
     }
 
@@ -44,9 +49,10 @@ class TransactionSender private constructor(
         nft: Address,
         recipient: FriendlyAddress,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): TonFeeEstimate {
         return rawTransactionBuilder.estimateFee(
-            rawTransactionBuilder.nftTransfer(nft, recipient, comment)
+            rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
         )
     }
 
@@ -54,8 +60,13 @@ class TransactionSender private constructor(
         return rawTransactionBuilder.estimateFee(request.transfers)
     }
 
-    suspend fun send(recipient: FriendlyAddress, amount: TonKit.SendAmount, comment: String?) {
-        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment)
+    suspend fun send(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ) {
+        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
         api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
     }
 
@@ -63,9 +74,12 @@ class TransactionSender private constructor(
         jettonWallet: Address,
         recipient: FriendlyAddress,
         amount: BigInteger,
-        comment: String?
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        val transfer = rawTransactionBuilder.jettonTransfer(jettonWallet, recipient, amount, comment)
+        val transfer = rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
+        )
         api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
     }
 
@@ -73,8 +87,9 @@ class TransactionSender private constructor(
         nft: Address,
         recipient: FriendlyAddress,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        val transfer = rawTransactionBuilder.nftTransfer(nft, recipient, comment)
+        val transfer = rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
         api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
     }
 
@@ -82,8 +97,9 @@ class TransactionSender private constructor(
         recipient: FriendlyAddress,
         amount: TonKit.SendAmount,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
-        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment)
+        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
         return rawTransactionBuilder.signedTransaction(
             transfer = transfer,
             fee = rawTransactionBuilder.estimateFee(transfer).fee,
@@ -95,8 +111,11 @@ class TransactionSender private constructor(
         recipient: FriendlyAddress,
         amount: BigInteger,
         comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
-        val transfer = rawTransactionBuilder.jettonTransfer(jettonWallet, recipient, amount, comment)
+        val transfer = rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
+        )
         return rawTransactionBuilder.signedTransaction(
             transfer = transfer,
             fee = rawTransactionBuilder.estimateFee(transfer).fee,
@@ -122,9 +141,10 @@ class TransactionSender private constructor(
         seqno: Int,
         validUntil: Long,
         fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
         require(seqno > 0) { "Offline signing requires a deployed wallet (seqno > 0)" }
-        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, seqno, validUntil)
+        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, seqno, validUntil, encryptCommentFor)
         return rawTransactionBuilder.signedTransaction(transfer, fee)
     }
 
@@ -140,10 +160,12 @@ class TransactionSender private constructor(
         seqno: Int,
         validUntil: Long,
         fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
     ): SignedRawTonTransaction {
         require(seqno > 0) { "Offline signing requires a deployed wallet (seqno > 0)" }
-        val transfer =
-            rawTransactionBuilder.jettonTransfer(jettonWallet, recipient, amount, comment, seqno, validUntil)
+        val transfer = rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, seqno, validUntil, encryptCommentFor
+        )
         return rawTransactionBuilder.signedTransaction(transfer, fee)
     }
 

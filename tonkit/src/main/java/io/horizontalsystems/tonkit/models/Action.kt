@@ -68,6 +68,7 @@ data class Action(
                     recipient = AccountAddress.fromApi(it.recipient),
                     amount = BigInteger.valueOf(it.amount),
                     comment = it.comment,
+                    encryptedComment = EncryptedComment.fromApi(it.encryptedComment),
                 )
             }
             val jettonTransfer = action.jettonTransfer?.let { jt ->
@@ -78,7 +79,8 @@ data class Action(
                     recipientsWallet = Address.parse(jt.recipientsWallet),
                     amount = BigInteger(jt.amount),
                     comment = jt.comment,
-                    jetton = Jetton.fromPreview(jt.jetton)
+                    jetton = Jetton.fromPreview(jt.jetton),
+                    encryptedComment = EncryptedComment.fromApi(jt.encryptedComment),
                 )
             }
             val jettonBurn = action.jettonBurn?.let { jb ->
@@ -155,6 +157,7 @@ data class TonTransfer(
     val recipient: AccountAddress,
     val amount: BigInteger,
     val comment: String?,
+    val encryptedComment: EncryptedComment? = null,
 )
 
 data class JettonTransfer(
@@ -165,6 +168,7 @@ data class JettonTransfer(
     val amount: BigInteger,
     val comment: String?,
     val jetton: Jetton,
+    val encryptedComment: EncryptedComment? = null,
 )
 
 data class JettonBurn(
@@ -267,6 +271,7 @@ data class NftTransfer(
     val sender: AccountAddress?,
     val recipient: AccountAddress?,
     val comment: String?,
+    val encryptedComment: EncryptedComment? = null,
 ) {
     companion object {
         fun fromApi(transfer: NftItemTransferAction): NftTransfer? = try {
@@ -275,6 +280,7 @@ data class NftTransfer(
                 sender = transfer.sender?.let { AccountAddress.fromApi(it) },
                 recipient = transfer.recipient?.let { AccountAddress.fromApi(it) },
                 comment = transfer.comment,
+                encryptedComment = EncryptedComment.fromApi(transfer.encryptedComment),
             )
         } catch (e: IllegalArgumentException) {
             null
