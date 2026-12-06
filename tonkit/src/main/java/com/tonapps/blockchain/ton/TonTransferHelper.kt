@@ -5,7 +5,9 @@ import org.ton.block.Coins
 import org.ton.block.MsgAddressInt
 import org.ton.cell.Cell
 import org.ton.cell.buildCell
+import org.ton.contract.CellStringTlbConstructor
 import org.ton.tlb.storeTlb
+import kotlinx.io.bytestring.ByteString
 import java.math.BigInteger
 
 @Deprecated("Use classes from com.tonapps.blockchain.ton.tlb package instead.")
@@ -18,7 +20,7 @@ object TonTransferHelper {
 
         return buildCell {
             storeUInt(0, 32)
-            storeBytes(text.toByteArray())
+            storeTlb(CellStringTlbConstructor, ByteString(*text.toByteArray()))
         }
     }
 

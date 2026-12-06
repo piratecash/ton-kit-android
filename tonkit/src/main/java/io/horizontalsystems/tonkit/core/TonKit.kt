@@ -377,6 +377,8 @@ class TonKit internal constructor(
 //    }
 
     companion object {
+        /** UTF-8 bytes of a comment, plain or encrypted. */
+        const val MAX_COMMENT_BYTES = 960
         private const val HTTP_NOT_FOUND = 404
 
         private fun kitLogger(network: Network) = Logger.withTag("TonKit:${network.name}")

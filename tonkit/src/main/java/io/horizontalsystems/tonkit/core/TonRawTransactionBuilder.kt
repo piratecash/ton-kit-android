@@ -186,14 +186,16 @@ internal class TonRawTransactionBuilder(
 
     private fun TransferEntity.Builder.setComment(comment: String?, encryptFor: PublicKeyEd25519?) =
         when {
-            encryptFor == null -> setComment(comment)
+            encryptFor == null -> setComment(comment?.withinCommentLimit())
             comment.isNullOrBlank() -> setComment(null)
-            else -> setEncryptedComment(encryptedComment(comment, encryptFor))
+            else -> setEncryptedComment(encryptedComment(comment.withinCommentLimit(), encryptFor))
         }
+
+    private fun String.withinCommentLimit() =
+        also { if (toByteArray().size > TonKit.MAX_COMMENT_BYTES) throw TonKit.WalletError.InvalidComment }
 
     private fun encryptedComment(comment: String, recipientKey: PublicKeyEd25519): Cell {
         val privateKey = commentPrivateKey ?: throw TonKit.WalletError.CommentEncryptionUnavailable
-        if (comment.toByteArray().size > MAX_ENCRYPTED_COMMENT_BYTES) throw TonKit.WalletError.InvalidComment
         return CommentEncryption.encrypt(comment, privateKey, recipientKey, sender)
     }
 
@@ -230,7 +232,6 @@ internal class TonRawTransactionBuilder(
         private const val MILLIS_IN_SECOND = 1000L
         private const val EMULATED_BALANCE = 1_000_000_000L
         private const val NFT_TRANSFER_ATTACHED = 50_000_000L
-        private const val MAX_ENCRYPTED_COMMENT_BYTES = 960
     }
 }
 

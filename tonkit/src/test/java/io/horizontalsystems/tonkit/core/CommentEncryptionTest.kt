@@ -190,4 +190,4 @@ class CommentEncryptionTest {
 internal fun Cell.toEncryptedComment() =
     EncryptedComment("simple", snakeBytes().let { hex(it.copyOfRange(4, it.size)) })
 
-private fun Cell.snakeBytes(): ByteArray = bits.toByteArray() + (refs.singleOrNull()?.snakeBytes() ?: ByteArray(0))
+internal fun Cell.snakeBytes(): ByteArray = bits.toByteArray() + (refs.singleOrNull()?.snakeBytes() ?: ByteArray(0))

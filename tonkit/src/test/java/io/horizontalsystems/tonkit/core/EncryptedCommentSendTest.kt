@@ -1,5 +1,6 @@
 package io.horizontalsystems.tonkit.core
 
+import com.tonapps.blockchain.ton.TonTransferHelper
 import com.tonapps.blockchain.ton.contract.HashSigner
 import com.tonapps.blockchain.ton.extensions.base64
 import io.horizontalsystems.tonkit.Address
@@ -18,6 +19,7 @@ import org.ton.block.Coins
 import org.ton.block.MsgAddressInt
 import org.ton.boc.BagOfCells
 import org.ton.cell.Cell
+import org.ton.cell.buildCell
 import org.ton.kotlin.crypto.PrivateKeyEd25519
 import org.ton.tlb.loadTlb
 import java.math.BigInteger
@@ -89,7 +91,7 @@ class EncryptedCommentSendTest {
 
     @Test
     fun tonTransfer_blankCommentWithKey_sendsNoComment() = runBlocking {
-        listOf("", " \t", "\u2003".repeat(120)).forEach { blank ->
+        listOf("", " \t", "\u2003".repeat(120), " ".repeat(TonKit.MAX_COMMENT_BYTES + 1)).forEach { blank ->
             val body = builder.tonTransfer(recipient, amount, blank, encryptCommentFor = recipientKey).gift.messageData.body
 
             assertEquals(0, body.bits.size)
@@ -123,6 +125,46 @@ class EncryptedCommentSendTest {
     }
 
     @Test
+    fun tonTransfer_longCyrillicPlainComment_bodyIsSnakeCommentWithAllBytes() = runBlocking {
+        val text = "я".repeat(TonKit.MAX_COMMENT_BYTES / 2)
+        val body = builder.tonTransfer(recipient, amount, text).gift.messageData.body
+
+        assertEquals(text, body.snakeBytes().let { it.copyOfRange(4, it.size) }.decodeToString())
+        assertEquals(0, body.beginParse().loadUInt(32).toInt())
+        assertTrue(body.allCells().all { it.bits.size <= 1023 })
+    }
+
+    @Test
+    fun text_commentOf123Bytes_isTheSingleCellAsBefore() {
+        val bytes = "a".repeat(123).toByteArray()
+        val single = buildCell { storeUInt(0, 32); storeBytes(bytes) }
+
+        assertEquals(single, TonTransferHelper.text(bytes.decodeToString()))
+    }
+
+    @Test
+    fun jettonTransfer_longPlainComment_forwardPayloadIsSnakeComment() = runBlocking {
+        val text = "ж".repeat(200)
+        val body = builder.jettonTransfer(jettonWallet, recipient, BigInteger.ONE, text).gift.messageData.body.beginParse()
+        body.loadUInt(32 + 64)
+        body.loadTlb(Coins)
+        body.loadTlb(MsgAddressInt)
+        body.loadTlb(MsgAddressInt)
+        body.loadBit()
+        body.loadTlb(Coins)
+        assertTrue(body.loadBit())
+
+        assertEquals(text, body.loadRef().snakeBytes().let { it.copyOfRange(4, it.size) }.decodeToString())
+    }
+
+    @Test
+    fun tonTransfer_plainCommentOverLimit_throwsInvalidComment() {
+        assertThrows(TonKit.WalletError.InvalidComment::class.java) {
+            runBlocking { builder.tonTransfer(recipient, amount, "a".repeat(TonKit.MAX_COMMENT_BYTES + 1)) }
+        }
+    }
+
+    @Test
     fun legacyCallShapes_nullCommentPositionally_sendPlainTransfers() = runBlocking {
         sender.estimateFee(recipient, TonKit.SendAmount.Max, null)
         sender.estimateFee(jettonWallet, recipient, BigInteger.ONE, null)
@@ -144,6 +186,8 @@ class EncryptedCommentSendTest {
     private fun treeBits(boc: String): Int = BagOfCells(base64(boc)).first().totalBits()
 
     private fun Cell.totalBits(): Int = bits.size + refs.sumOf { it.totalBits() }
+
+    private fun Cell.allCells(): List<Cell> = listOf(this) + refs.flatMap { it.allCells() }
 
     private object ZeroSigner : HashSigner {
         override fun sign(hash: BitString): BitString = BitString(ByteArray(64))
