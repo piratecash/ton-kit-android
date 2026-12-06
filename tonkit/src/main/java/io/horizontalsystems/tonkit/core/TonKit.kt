@@ -10,6 +10,7 @@ import io.horizontalsystems.tonkit.api.ApiKeyProvider
 import io.horizontalsystems.tonkit.api.IApiListener
 import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.api.RateLimitInterceptor
+import io.horizontalsystems.tonkit.api.RetryAfterParser
 import io.horizontalsystems.tonkit.api.TonApi
 import io.horizontalsystems.tonkit.api.TonApiListener
 import io.horizontalsystems.tonkit.models.DnsExpiringItem
@@ -391,6 +392,8 @@ class TonKit internal constructor(
             } catch (error: ClientException) {
                 return when (error.statusCode) {
                     HTTP_NOT_FOUND -> RecipientCommentKey.NotActivated
+                    // A rate limit is transient: the caller retries instead of ruling the recipient out.
+                    RetryAfterParser.HTTP_TOO_MANY_REQUESTS -> throw error
                     else -> RecipientCommentKey.Unsupported
                 }
             }

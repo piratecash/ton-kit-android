@@ -151,6 +151,13 @@ class CommentEncryptionTest {
     }
 
     @Test
+    fun recipientCommentKey_rateLimited_throws() {
+        assertThrows(ClientException::class.java) {
+            runBlocking { lookup(FakeApi(publicKeyError = ClientException(statusCode = 429))) }
+        }
+    }
+
+    @Test
     fun recipientCommentKey_transportError_throws() {
         assertThrows(IOException::class.java) {
             runBlocking { lookup(FakeApi(publicKeyError = IOException("offline"))) }
