@@ -5,11 +5,12 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
-import androidx.sqlite.db.SimpleSQLiteQuery
-import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.room.RoomRawQuery
+import androidx.room.Transaction
 import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.EventSyncState
 import io.horizontalsystems.tonkit.models.Tag
+import io.horizontalsystems.tonkit.models.TagContent
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
 
@@ -17,93 +18,122 @@ import io.horizontalsystems.tonkit.models.TagToken
 interface EventDao {
 
     @Query("SELECT * FROM EventSyncState LIMIT 0, 1")
-    fun eventSyncState(): EventSyncState?
+    suspend fun eventSyncState(): EventSyncState?
 
-    fun events(tagQuery: TagQuery, beforeLt: Long?, limit: Int): List<Event> {
-        val arguments = mutableListOf<String>()
-        val whereConditions = mutableListOf<String>()
-        var joinClause = ""
-
-        if (!tagQuery.isEmpty) {
-            tagQuery.type?.let { type ->
-                whereConditions.add("Tag.type = ?")
-                arguments.add(type.name)
-            }
-            tagQuery.platform?.let { platform ->
-                whereConditions.add("Tag.platform = ?")
-                arguments.add(platform.name)
-            }
-            tagQuery.jettonAddress?.let { jettonAddress ->
-                whereConditions.add("Tag.jettonAddress = ?")
-                arguments.add(jettonAddress.toRaw())
-            }
-            tagQuery.address?.let { address ->
-                whereConditions.add("Tag.addresses LIKE ?")
-                arguments.add("%${address.toRaw()}%")
-            }
-
-            joinClause = "INNER JOIN tag ON event.id = tag.eventId"
-        }
-
-        beforeLt?.let {
-            whereConditions.add("event.lt < ?")
-            arguments.add(it.toString())
-        }
-
-        val limitClause = "LIMIT $limit"
-        val orderClause = "ORDER BY event.lt DESC"
-        val whereClause = if (whereConditions.size > 0) {
-            "WHERE ${whereConditions.joinToString(" AND ")}"
-        } else {
-            ""
-        }
+    suspend fun events(
+        tagQuery: TagQuery,
+        beforeLt: Long?,
+        limit: Int,
+        sinceTimestamp: Long? = null,
+        untilTimestamp: Long? = null,
+    ): List<Event> {
+        val filter = EventFilter(tagQuery, beforeLt, sinceTimestamp, untilTimestamp)
 
         val sql = """
             SELECT DISTINCT Event.*
             FROM Event
-            $joinClause
-            $whereClause
-            $orderClause
-            $limitClause
+            ${filter.joinClause}
+            ${filter.whereClause}
+            ORDER BY event.lt DESC
+            LIMIT $limit
             """
 
-        val query = SimpleSQLiteQuery(sql, arguments.toTypedArray())
+        return events(filter.toRawQuery(sql))
+    }
 
-        return events(query)
+    suspend fun oldestTimestamp(tagQuery: TagQuery): Long? {
+        val filter = EventFilter(tagQuery, null, null, null)
+
+        val sql = """
+            SELECT MIN(Event.timestamp)
+            FROM Event
+            ${filter.joinClause}
+            ${filter.whereClause}
+            """
+
+        return oldestTimestamp(filter.toRawQuery(sql))
     }
 
     @RawQuery
-    fun events(query: SupportSQLiteQuery): List<Event>
+    suspend fun events(query: RoomRawQuery): List<Event>
+
+    @RawQuery
+    suspend fun oldestTimestamp(query: RoomRawQuery): Long?
 
     @Query("SELECT * FROM Event WHERE id IN (:ids)")
-    fun events(ids: List<String>): List<Event>
+    suspend fun events(ids: List<String>): List<Event>
 
     @Query("SELECT COUNT(*) FROM Event WHERE id = :id AND inProgress = 0")
-    fun isEventCompleted(id: String): Boolean
+    suspend fun isEventCompleted(id: String): Boolean
 
     @Query("SELECT * FROM Event ORDER BY lt DESC LIMIT 0, 1")
-    fun latestEvent(): Event?
+    suspend fun latestEvent(): Event?
 
     @Query("SELECT * FROM Event ORDER BY lt ASC LIMIT 0, 1")
-    fun oldestEvent(): Event?
+    suspend fun oldestEvent(): Event?
 
     @Query("SELECT platform, jettonAddress FROM Tag WHERE platform IS NOT NULL")
-    fun tagTokens(): List<TagToken>
+    suspend fun tagTokens(): List<TagToken>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun save(eventSyncState: EventSyncState)
+    suspend fun save(eventSyncState: EventSyncState)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun save(events: List<Event>)
+    suspend fun save(events: List<Event>)
 
-    fun resave(tags: List<Tag>, eventIds: List<String>) {
-        deleteTags(eventIds)
+    @Transaction
+    suspend fun saveWithTags(events: List<Event>, tags: List<Tag>) {
+        save(events)
+        deleteTags(events.map { it.id })
         insertTags(tags)
     }
 
+    /** Empty addresses are read as null: [Converters] cannot parse the empty list it writes. */
+    @Query(
+        "SELECT type, platform, jettonAddress, NULLIF(addresses, '') AS addresses FROM Tag WHERE eventId = :eventId"
+    )
+    suspend fun tagContents(eventId: String): List<TagContent>
+
     @Query("DELETE FROM Tag WHERE eventId IN (:eventIds)")
-    fun deleteTags(eventIds: List<String>)
+    suspend fun deleteTags(eventIds: List<String>)
 
     @Insert
-    fun insertTags(tags: List<Tag>)
+    suspend fun insertTags(tags: List<Tag>)
+}
+
+private class EventFilter(
+    tagQuery: TagQuery,
+    beforeLt: Long?,
+    sinceTimestamp: Long?,
+    untilTimestamp: Long?,
+) {
+    private val arguments = mutableListOf<String>()
+    private val whereConditions = mutableListOf<String>()
+    val joinClause: String
+
+    init {
+        if (!tagQuery.isEmpty) {
+            tagQuery.type?.let { add("Tag.type = ?", it.name) }
+            tagQuery.platform?.let { add("Tag.platform = ?", it.name) }
+            tagQuery.jettonAddress?.let { add("Tag.jettonAddress = ?", it.toRaw()) }
+            tagQuery.address?.let { add("Tag.addresses LIKE ?", "%${it.toRaw()}%") }
+        }
+        joinClause = if (tagQuery.isEmpty) "" else "INNER JOIN tag ON event.id = tag.eventId"
+
+        beforeLt?.let { add("event.lt < ?", it.toString()) }
+        sinceTimestamp?.let { add("event.timestamp >= ?", it.toString()) }
+        untilTimestamp?.let { add("event.timestamp < ?", it.toString()) }
+    }
+
+    val whereClause: String
+        get() = if (whereConditions.isEmpty()) "" else "WHERE ${whereConditions.joinToString(" AND ")}"
+
+    fun toRawQuery(sql: String) = RoomRawQuery(sql) { statement ->
+        arguments.forEachIndexed { index, argument -> statement.bindText(index + 1, argument) }
+    }
+
+    private fun add(condition: String, argument: String) {
+        whereConditions.add(condition)
+        arguments.add(argument)
+    }
 }

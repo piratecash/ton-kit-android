@@ -51,7 +51,7 @@ class TonConnectViewModel : ViewModel() {
     private suspend fun handleSendRequest(request: SendRequestEntity) {
         if (handledRequests.contains(request.id)) return
 
-        val event = tonKit.getDetails(request, App.tonWallet)
+        val event = tonKit.getDetails(request, App.tonWallet).event
 
         pendingSendRequest = Pair(request, event)
         Log.e("AAA", "handleSendRequest")
