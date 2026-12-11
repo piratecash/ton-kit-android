@@ -87,6 +87,10 @@ class TonApi(val network: Network, okHttpClient: OkHttpClient) : IApi {
         events.events.map(Event.Companion::fromApi)
     }
 
+    override suspend fun getEvent(address: Address, eventId: String): Event = withContext(Dispatchers.IO) {
+        Event.fromApi(accountsApi.getAccountEvent(address.toRaw(), eventId))
+    }
+
     override suspend fun getAccountSeqno(address: Address): Int {
         return getAccountSeqno(address.toRaw())
     }

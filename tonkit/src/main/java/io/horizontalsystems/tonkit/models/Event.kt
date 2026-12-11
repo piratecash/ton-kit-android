@@ -155,6 +155,12 @@ data class EventInfo(
     val initial: Boolean
 )
 
+data class RescannedEvent(
+    val event: Event,
+    /** False when the stored event and its tags already matched the network, labels aside. */
+    val changed: Boolean,
+)
+
 @Entity
 data class EventSyncState(
     @PrimaryKey

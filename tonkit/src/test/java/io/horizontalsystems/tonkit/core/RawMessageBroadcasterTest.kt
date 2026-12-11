@@ -509,6 +509,7 @@ internal class FakeApi(
         limit: Int,
     ): List<Event> = error("Not used")
 
+    override suspend fun getEvent(address: Address, eventId: String): Event = error("Not used")
     override suspend fun getJettonInfo(address: Address): Jetton = error("Not used")
 
     override suspend fun getAccountNftItems(address: Address, limit: Int): List<NftItem> = error("Not used")

@@ -23,6 +23,7 @@ import io.horizontalsystems.tonkit.models.NftItem
 import io.horizontalsystems.tonkit.models.RawMessageBroadcastMetadata
 import io.horizontalsystems.tonkit.models.RawMessageBroadcastResult
 import io.horizontalsystems.tonkit.models.RecipientCommentKey
+import io.horizontalsystems.tonkit.models.RescannedEvent
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
@@ -88,6 +89,9 @@ class TonKit internal constructor(
     val jettonBalanceMapFlow by jettonManager::jettonBalanceMapFlow
     val eventSyncStateFlow by eventManager::syncStateFlow
 
+    /** Emits after a rescan that stored something, a failed one included. [eventFlow] stays silent about it. */
+    val rescannedFlow: Flow<Unit> by eventManager::rescannedFlow
+
     val account get() = accountFlow.value
     val jettonBalanceMap get() = jettonBalanceMapFlow.value
 
@@ -146,6 +150,24 @@ class TonKit internal constructor(
     fun eventFlow(tagQuery: TagQuery): Flow<EventInfo> {
         return eventManager.eventFlow(tagQuery)
     }
+
+    /**
+     * Re-reads the stored part of the history from the network and replaces it page by page; nothing is deleted.
+     * Events outside of that part are left to [sync]. Throws when a page fails, keeping the pages already replaced,
+     * and when the network returns no events at all while some are stored.
+     */
+    suspend fun rescanHistory() {
+        val rescan = eventManager.rescanHistory()
+        // The ordinary sync never asks for that event again, so nothing else refreshes the balances it changed.
+        if (rescan.completedStuckEvent) sync()
+        rescan.error?.let { throw it }
+    }
+
+    /**
+     * Re-reads one stored event from the network; null when [eventId] is not stored. Throws, keeping the stored
+     * event, when it is still in progress, unknown to the network or returned with less data than stored.
+     */
+    suspend fun rescanEvent(eventId: String): RescannedEvent? = eventManager.rescanEvent(eventId)
 
     suspend fun nftItems(limit: Int = 1000): List<NftItem> = api.getAccountNftItems(address, limit)
 

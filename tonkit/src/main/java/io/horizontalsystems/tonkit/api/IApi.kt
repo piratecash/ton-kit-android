@@ -20,6 +20,8 @@ interface IApi {
         startTimestamp: Long?,
         limit: Int,
     ): List<Event>
+    /** Throws [io.tonapi.infrastructure.ClientException] with 404 for an unknown event. */
+    suspend fun getEvent(address: Address, eventId: String): Event
     suspend fun getAccountSeqno(address: Address): Int
     /** Hex ed25519 key; throws [io.tonapi.infrastructure.ClientException] with 404 while the wallet is not activated. */
     suspend fun getAccountPublicKey(address: Address): String

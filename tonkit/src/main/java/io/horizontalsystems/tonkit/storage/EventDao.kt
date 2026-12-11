@@ -10,6 +10,7 @@ import androidx.room.Transaction
 import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.EventSyncState
 import io.horizontalsystems.tonkit.models.Tag
+import io.horizontalsystems.tonkit.models.TagContent
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
 
@@ -86,6 +87,12 @@ interface EventDao {
         deleteTags(events.map { it.id })
         insertTags(tags)
     }
+
+    /** Empty addresses are read as null: [Converters] cannot parse the empty list it writes. */
+    @Query(
+        "SELECT type, platform, jettonAddress, NULLIF(addresses, '') AS addresses FROM Tag WHERE eventId = :eventId"
+    )
+    suspend fun tagContents(eventId: String): List<TagContent>
 
     @Query("DELETE FROM Tag WHERE eventId IN (:eventIds)")
     suspend fun deleteTags(eventIds: List<String>)

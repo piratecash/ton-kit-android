@@ -4,6 +4,7 @@ import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Account
 import io.horizontalsystems.tonkit.models.DnsExpiringItem
 import io.horizontalsystems.tonkit.models.EmulatedFee
+import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.Jetton
 import io.horizontalsystems.tonkit.models.JettonBalance
 import io.horizontalsystems.tonkit.models.NftItem
@@ -18,6 +19,7 @@ internal class FixtureApi(var jettonBalances: List<JettonBalance>) : IApi {
     override suspend fun getEvents(address: Address, beforeLt: Long?, startTimestamp: Long?, limit: Int) =
         if (beforeLt == null && startTimestamp == null) listOf(TonV2Fixture.event) else emptyList()
 
+    override suspend fun getEvent(address: Address, eventId: String): Event = error("Not used")
     override suspend fun getAccountSeqno(address: Address): Int = error("Not used")
     override suspend fun getAccountPublicKey(address: Address): String = error("Not used")
     override suspend fun getJettonInfo(address: Address): Jetton = error("Not used")
