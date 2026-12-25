@@ -25,6 +25,7 @@ import io.horizontalsystems.tonkit.models.RawMessageBroadcastResult
 import io.horizontalsystems.tonkit.models.RecipientCommentKey
 import io.horizontalsystems.tonkit.models.RescannedEvent
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
+import io.horizontalsystems.tonkit.models.SyncState
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
 import io.horizontalsystems.tonkit.models.TonFeeEstimate
@@ -53,6 +54,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,7 +91,10 @@ class TonKit internal constructor(
     val jettonBalanceMapFlow by jettonManager::jettonBalanceMapFlow
     val eventSyncStateFlow by eventManager::syncStateFlow
 
-    /** Emits after a rescan that stored something, a failed one included. [eventFlow] stays silent about it. */
+    /**
+     * Emits after a rescan that stored something, a failed one included; [eventFlow] stays silent about it.
+     * Also emits when [sync] finished or dropped an event stored in progress.
+     */
     val rescannedFlow: Flow<Unit> by eventManager::rescannedFlow
 
     val account get() = accountFlow.value
@@ -158,7 +163,7 @@ class TonKit internal constructor(
      */
     suspend fun rescanHistory() {
         val rescan = eventManager.rescanHistory()
-        // The ordinary sync never asks for that event again, so nothing else refreshes the balances it changed.
+        // The event is no longer pending for the ordinary sync, so nothing else refreshes the balances it changed.
         if (rescan.completedStuckEvent) sync()
         rescan.error?.let { throw it }
     }
@@ -348,18 +353,23 @@ class TonKit internal constructor(
     }
 
     suspend fun sync() = coroutineScope {
-        listOf(
-            async {
-                accountManager.sync()
-            },
-            async {
-                jettonManager.sync()
-            },
-            async {
-                eventManager.sync()
-            },
-        ).awaitAll()
+        val eventFinished = async { eventManager.sync() }
+        syncBalances()
+        if (eventFinished.await()) {
+            // Balances requested in parallel, here or by another sync, may be older than the finished event.
+            listOf(accountManager.syncStateFlow, jettonManager.syncStateFlow).forEach { state ->
+                state.first { it !is SyncState.Syncing }
+            }
+            syncBalances()
+        }
         rawMessageBroadcaster.retryQueued()
+    }
+
+    private suspend fun syncBalances() = coroutineScope {
+        listOf(
+            async { accountManager.sync() },
+            async { jettonManager.sync() },
+        ).awaitAll()
     }
 
     /** A caller sending several transactions in a row passes the [seqno] it read, so it knows which seqno each carries. */

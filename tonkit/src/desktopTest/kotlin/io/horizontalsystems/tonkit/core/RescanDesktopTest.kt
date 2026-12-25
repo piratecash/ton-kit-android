@@ -2,12 +2,10 @@ package io.horizontalsystems.tonkit.core
 
 import co.touchlab.kermit.Logger
 import io.horizontalsystems.tonkit.Address
-import io.horizontalsystems.tonkit.FixtureApi
+import io.horizontalsystems.tonkit.HistoryApi
 import io.horizontalsystems.tonkit.PlatformContext
-import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.api.IApiListener
-import io.horizontalsystems.tonkit.models.Account
-import io.horizontalsystems.tonkit.models.AccountStatus
+import io.horizontalsystems.tonkit.assertStored
 import io.horizontalsystems.tonkit.models.Action
 import io.horizontalsystems.tonkit.models.Event
 import io.horizontalsystems.tonkit.models.EventSyncState
@@ -25,16 +23,21 @@ import io.horizontalsystems.tonkit.models.jettonTransfer
 import io.horizontalsystems.tonkit.models.liquidityDeposit
 import io.horizontalsystems.tonkit.models.ownerAccount
 import io.horizontalsystems.tonkit.models.tonTransfer
+import io.horizontalsystems.tonkit.numbered
 import io.horizontalsystems.tonkit.storage.KitDatabase
+import io.horizontalsystems.tonkit.store
+import io.horizontalsystems.tonkit.storedEvents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -210,12 +213,13 @@ class RescanDesktopTest {
     }
 
     @Test
-    fun rescanHistory_pendingEventOrdinarySyncHasPassed_isCompletedAndBalancesRefreshOnce() = runBlocking {
-        store(numbered(1, inProgress = true), numbered(2), numbered(3, inProgress = true))
+    fun rescanHistory_pendingEventsOrdinarySyncCouldNotFinish_areCompletedAndBalancesRefreshOnce() = runBlocking {
+        store(numbered(1, inProgress = true), numbered(2, inProgress = true), numbered(3))
         dao.save(EventSyncState(allSynced = true))
         api.events = (1..3).map(::numbered)
+        api.eventAnswers = listOf("1", "2").associateWith { Result.failure(api.failure) }
         kit.sync()
-        assertFalse("the ordinary sync does not complete them", dao.isEventCompleted("1") || dao.isEventCompleted("3"))
+        assertFalse(dao.isEventCompleted("1") || dao.isEventCompleted("2"))
         api.accountRequests = 0
         api.balance = 77
 
@@ -375,6 +379,44 @@ class RescanDesktopTest {
         assertNull(dao.eventSyncState())
     }
 
+    // Ordinary sync
+
+    @Test
+    fun sync_pendingEventFinishedAfterBalanceRequest_refreshesBalance() = runBlocking {
+        store(numbered(1), numbered(2, inProgress = true), numbered(3))
+        api.duringEventRequest = {
+            api.events = (1..3).map(::numbered)
+            api.balance = 77
+        }
+
+        kit.sync()
+
+        assertStored(numbered(1), numbered(2), numbered(3))
+        assertEquals(77L, kit.account?.balance)
+    }
+
+    @Test
+    fun sync_balanceRequestOfAnotherSyncStillRuns_refreshesBalanceAfterIt() = runBlocking {
+        store(numbered(1), numbered(2, inProgress = true), numbered(3))
+        api.events = listOf(numbered(1), numbered(2, inProgress = true), numbered(3))
+        val oldAnswer = CompletableDeferred<Unit>()
+        api.beforeAccountAnswer = { oldAnswer.await() }
+        val slowSync = launch { kit.sync() }
+        eventManager.syncStateFlow.first { it is SyncState.Synced }
+
+        api.beforeAccountAnswer = {}
+        api.events = (1..3).map(::numbered)
+        api.balance = 77
+        val nextSync = launch { kit.sync() }
+        eventManager.syncStateFlow.first { it is SyncState.Syncing }
+        eventManager.syncStateFlow.first { it is SyncState.Synced }
+        repeat(10) { yield() }
+        oldAnswer.complete(Unit)
+        joinAll(slowSync, nextSync)
+
+        assertEquals(77L, kit.account?.balance)
+    }
+
     // One event
 
     @Test
@@ -515,92 +557,14 @@ class RescanDesktopTest {
         assertEquals(if (stored.inProgress) 0 else 1, api.eventRequests)
     }
 
-    private fun numbered(number: Int) = numbered(number, amount = 1)
+    private suspend fun store(vararg events: Event) = dao.store(*events)
 
-    private fun numbered(
-        number: Int,
-        amount: Long = 1,
-        timestamp: Long = number.toLong(),
-        inProgress: Boolean = false,
-    ) = event(
-        tonTransfer(amount = amount),
-        id = number.toString(),
-        lt = number.toLong(),
-        timestamp = timestamp,
-        inProgress = inProgress,
-    )
+    private suspend fun storedIds() = dao.storedEvents().map { it.id }.toSet()
 
-    private suspend fun store(vararg events: Event) =
-        dao.saveWithTags(events.toList(), events.flatMap { it.tags(address) })
-
-    private suspend fun storedEvents() = dao.events(TagQuery(null, null, null, null), null, Int.MAX_VALUE)
-
-    private suspend fun storedIds() = storedEvents().map { it.id }.toSet()
-
-    private suspend fun assertStored(vararg expected: Event) {
-        assertEquals(expected.sortedByDescending { it.lt }, storedEvents())
-        expected.forEach { event ->
-            assertEquals(event.tags(address).map { it.content() }, dao.tagContents(event.id))
-        }
-    }
+    private suspend fun assertStored(vararg expected: Event) = dao.assertStored(*expected)
 
     private fun <T> collected(flow: Flow<T>): List<T> = CopyOnWriteArrayList<T>().also { values ->
         collectors.launch { flow.collect { values += it } }
-    }
-
-    /** Pages like tonapi: before_lt and start_date are both exclusive. */
-    private class HistoryApi : IApi by FixtureApi(emptyList()) {
-        val failure = IOException("no answer")
-        var events = emptyList<Event>()
-        var pageSize = Int.MAX_VALUE
-        var balance = 0L
-        var answerWithAnyId = false
-        var duringEventRequest: suspend () -> Unit = {}
-        var eventsRequests = 0
-        var eventRequests = 0
-        var accountRequests = 0
-        private var requestsToFailure = 0
-        private var requestsToHang = 0
-        private val hanging = CompletableDeferred<Unit>()
-
-        fun failOnEventsRequest(number: Int) {
-            requestsToFailure = number
-        }
-
-        fun hangOnEventsRequest(number: Int): CompletableDeferred<Unit> {
-            requestsToHang = number
-            return hanging
-        }
-
-        override suspend fun getAccount(address: Address): Account {
-            accountRequests++
-            return Account(address, balance, AccountStatus.ACTIVE)
-        }
-
-        override suspend fun getEvents(
-            address: Address,
-            beforeLt: Long?,
-            startTimestamp: Long?,
-            limit: Int,
-        ): List<Event> {
-            eventsRequests++
-            if (--requestsToFailure == 0) throw failure
-            if (--requestsToHang == 0) {
-                hanging.complete(Unit)
-                awaitCancellation()
-            }
-            return events
-                .filter { beforeLt == null || it.lt < beforeLt }
-                .filter { startTimestamp == null || it.timestamp > startTimestamp }
-                .sortedByDescending { it.lt }
-                .take(minOf(limit, pageSize))
-        }
-
-        override suspend fun getEvent(address: Address, eventId: String): Event {
-            eventRequests++
-            duringEventRequest()
-            return events.find { answerWithAnyId || it.id == eventId } ?: throw failure
-        }
     }
 
     private object SilentListener : IApiListener {

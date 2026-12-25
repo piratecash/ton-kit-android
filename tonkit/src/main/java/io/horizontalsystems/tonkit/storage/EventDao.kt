@@ -72,6 +72,15 @@ interface EventDao {
     @Query("SELECT * FROM Event ORDER BY lt ASC LIMIT 0, 1")
     suspend fun oldestEvent(): Event?
 
+    @Query("SELECT * FROM Event WHERE inProgress = 0 ORDER BY lt DESC LIMIT 0, 1")
+    suspend fun latestCompletedEvent(): Event?
+
+    @Query("SELECT * FROM Event WHERE inProgress = 0 ORDER BY lt ASC LIMIT 0, 1")
+    suspend fun oldestCompletedEvent(): Event?
+
+    @Query("SELECT * FROM Event WHERE inProgress = 1")
+    suspend fun eventsInProgress(): List<Event>
+
     @Query("SELECT platform, jettonAddress FROM Tag WHERE platform IS NOT NULL")
     suspend fun tagTokens(): List<TagToken>
 
@@ -87,6 +96,17 @@ interface EventDao {
         deleteTags(events.map { it.id })
         insertTags(tags)
     }
+
+    @Transaction
+    suspend fun deletePending(eventId: String) {
+        // A rescan may have completed it since it was read.
+        if (isEventCompleted(eventId)) return
+        deleteTags(listOf(eventId))
+        delete(eventId)
+    }
+
+    @Query("DELETE FROM Event WHERE id = :eventId")
+    suspend fun delete(eventId: String)
 
     /** Empty addresses are read as null: [Converters] cannot parse the empty list it writes. */
     @Query(
