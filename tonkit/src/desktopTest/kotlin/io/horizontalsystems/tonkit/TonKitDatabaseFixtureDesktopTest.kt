@@ -29,7 +29,7 @@ class TonKitDatabaseFixtureDesktopTest {
     private val context: PlatformContext get() = PlatformContext(tmp.root)
 
     @Test
-    fun migrateDatabase_kitVersion2Fixture_keepsEveryRowAndOpensUnchanged() = runBlocking {
+    fun migrateDatabase_kitVersion2Fixture_appliesMigration2To3AfterEncryption() = runBlocking {
         val file = TonV2Fixture.copyTo(TonV2Fixture.KIT_V2_RESOURCE, File(tmp.root, KIT_DB_NAME))
         val plaintext = plaintextTables(file)
 
@@ -39,17 +39,17 @@ class TonKitDatabaseFixtureDesktopTest {
         assertFalse(hasPlaintextSqliteHeader(file))
         assertEquals(2, plaintext.getValue("RawMessageBroadcastRecord").size)
         assertEquals(plaintext, encryptedTables(file, key))
+        assertEquals(2, encryptedUserVersion(file, key))
 
         val kit = kit()
         assertEquals(TonV2Fixture.account, kit.account)
         assertEquals(TonV2Fixture.jettonBalances.associateBy { it.jettonAddress }, kit.jettonBalanceMap)
         withKitDatabase { database -> TonV2Fixture.assertKitContents(database) }
-        // An unchanged version proves neither a migration nor a destructive fallback ran after the transfer.
-        assertEquals(2, encryptedUserVersion(file, key))
+        assertEquals(3, encryptedUserVersion(file, key))
     }
 
     @Test
-    fun migrateDatabase_kitVersion1Fixture_appliesMigration1To2AfterEncryption() = runBlocking {
+    fun migrateDatabase_kitVersion1Fixture_appliesMigrationsTo3AfterEncryption() = runBlocking {
         val file = TonV2Fixture.copyTo(TonV2Fixture.KIT_V1_RESOURCE, File(tmp.root, KIT_DB_NAME))
         val plaintext = plaintextTables(file)
 
@@ -61,7 +61,7 @@ class TonKitDatabaseFixtureDesktopTest {
 
         assertEquals(TonV2Fixture.account, kit().account)
         withKitDatabase { database -> TonV2Fixture.assertKitContents(database, expectedRecords = emptyList()) }
-        assertEquals(2, encryptedUserVersion(file, key))
+        assertEquals(3, encryptedUserVersion(file, key))
     }
 
     @Test

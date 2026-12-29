@@ -153,6 +153,13 @@ class EventComparisonTest {
     }
 
     @Test
+    fun withoutLabels_onlyMessageHashDiffers_isEqual() {
+        val stored = event(tonTransfer())
+
+        assertEquals(stored.withoutLabels(), stored.copy(extMsgHash = "abcd").withoutLabels())
+    }
+
+    @Test
     fun withoutLabels_depositTokenSymbolDiffers_isEqual() {
         val renamed = jettonA.copy(name = "New", symbol = "New")
 

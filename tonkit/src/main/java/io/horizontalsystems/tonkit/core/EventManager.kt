@@ -55,6 +55,8 @@ class EventManager(
         return dao.events(tagQuery, beforeLt, limit ?: 100, sinceTimestamp, untilTimestamp)
     }
 
+    suspend fun eventsByMessageHash(hashes: List<String>): List<Event> = dao.eventsByMessageHash(hashes)
+
     suspend fun oldestEventTimestamp(tagQuery: TagQuery): Long? {
         return dao.oldestTimestamp(tagQuery)
     }

@@ -14,7 +14,9 @@ data class Event(
     val scam: Boolean,
     val inProgress: Boolean,
     val extra: Long,
-    val actions: List<Action>
+    val actions: List<Action>,
+    /** Hash of the external message that started the event, equal to [SignedTonMessage.messageHash] of the sender. */
+    val extMsgHash: String? = null,
 ) {
     fun tags(address: Address): List<Tag> {
         val tags = mutableListOf<Tag>()
@@ -145,7 +147,8 @@ data class Event(
             event.extra,
             event.actions.map { action ->
                 Action.fromApi(action)
-            }
+            },
+            event.extMsgHash,
         )
     }
 }

@@ -71,8 +71,11 @@ private fun Action.detailCount(): Int = listOfNotNull(
     nftTransfer?.recipient,
 ).size + liquidityDeposit?.tokens.orEmpty().size
 
-/** Drops what describes the jetton or the address today and not the transaction. */
-internal fun Event.withoutLabels(): Event = copy(actions = actions.map { it.withoutLabels() })
+/**
+ * Drops what describes the jetton or the address today and not the transaction, and the message hash,
+ * which the events stored by an older version lack.
+ */
+internal fun Event.withoutLabels(): Event = copy(actions = actions.map { it.withoutLabels() }, extMsgHash = null)
 
 private fun Action.withoutLabels() = copy(
     tonTransfer = tonTransfer?.run {

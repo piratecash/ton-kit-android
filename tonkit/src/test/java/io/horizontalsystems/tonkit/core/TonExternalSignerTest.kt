@@ -232,6 +232,18 @@ class TonExternalSignerTest {
     }
 
     @Test
+    fun sign_externalSigner_returnsHashOfTheMessageTheDeviceSigned() = runBlocking {
+        val device = FakeDevice()
+
+        val signed = onlineSender(device, seqno = 3)
+            .sign(FriendlyAddress(destination, false), TonKit.SendAmount.Amount(BigInteger.TEN), "memo")
+
+        val boc = base64(signed.boc)
+        assertEquals(hex(device.signedHashes.single()), hex(broadcastTransferHash(boc)))
+        assertEquals(RawMessageUtils.decode(boc).messageHash, signed.messageHash)
+    }
+
+    @Test
     fun send_deviceSignedAnotherTransfer_throwsAndDoesNotBroadcast() {
         val api = FakeApi(currentSeqno = listOf(3))
         val device = FakeDevice(signedHash = ByteArray(32))

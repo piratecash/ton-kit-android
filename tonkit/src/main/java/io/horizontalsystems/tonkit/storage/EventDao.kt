@@ -63,6 +63,10 @@ interface EventDao {
     @Query("SELECT * FROM Event WHERE id IN (:ids)")
     suspend fun events(ids: List<String>): List<Event>
 
+    /** An event still in the mempool has the message hash for its id. */
+    @Query("SELECT * FROM Event WHERE extMsgHash IN (:hashes) OR id IN (:hashes)")
+    suspend fun eventsByMessageHash(hashes: List<String>): List<Event>
+
     @Query("SELECT COUNT(*) FROM Event WHERE id = :id AND inProgress = 0")
     suspend fun isEventCompleted(id: String): Boolean
 

@@ -1,6 +1,7 @@
 package io.horizontalsystems.tonkit.core
 
 import co.touchlab.kermit.Logger
+import com.tonapps.blockchain.ton.extensions.base64
 import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
@@ -25,6 +26,7 @@ import io.horizontalsystems.tonkit.models.RawMessageBroadcastResult
 import io.horizontalsystems.tonkit.models.RecipientCommentKey
 import io.horizontalsystems.tonkit.models.RescannedEvent
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
+import io.horizontalsystems.tonkit.models.SignedTonMessage
 import io.horizontalsystems.tonkit.models.SyncState
 import io.horizontalsystems.tonkit.models.TagQuery
 import io.horizontalsystems.tonkit.models.TagToken
@@ -148,6 +150,9 @@ class TonKit internal constructor(
         return eventManager.events(tagQuery, beforeLt, limit, sinceTimestamp, untilTimestamp)
     }
 
+    /** Stored events started by one of these messages, see [SignedTonMessage.messageHash]; nothing is requested. */
+    suspend fun eventsByMessageHash(hashes: List<String>): List<Event> = eventManager.eventsByMessageHash(hashes)
+
     suspend fun oldestEventTimestamp(tagQuery: TagQuery): Long? {
         return eventManager.oldestEventTimestamp(tagQuery)
     }
@@ -254,6 +259,30 @@ class TonKit internal constructor(
 
     suspend fun send(boc: String) {
         transactionSender?.send(boc) ?: throw WalletError.WatchOnly
+    }
+
+    /** Signs without sending: pass the result to [send]. Without a [seqno] the current one is requested. */
+    suspend fun signTonTransfer(
+        recipient: FriendlyAddress,
+        amount: SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage {
+        return transactionSender?.sign(recipient, amount, comment, encryptCommentFor, seqno)
+            ?: throw WalletError.WatchOnly
+    }
+
+    suspend fun signJettonTransfer(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage {
+        return transactionSender?.sign(jettonWallet, recipient, amount, comment, encryptCommentFor, seqno)
+            ?: throw WalletError.WatchOnly
     }
 
     suspend fun signedTonTransaction(
@@ -377,6 +406,12 @@ class TonKit internal constructor(
         is TonWallet.FullAccess -> transactionSigner.sign(request, tonWallet, seqno)
         is TonWallet.ExternalSigner -> transactionSigner.sign(request, tonWallet, seqno)
         is TonWallet.WatchOnly -> error("Check failed.")
+    }
+
+    /** [sign] together with the hash of the signed message. */
+    suspend fun signMessage(request: SendRequestEntity, tonWallet: TonWallet, seqno: Int? = null): SignedTonMessage {
+        val boc = sign(request, tonWallet, seqno)
+        return SignedTonMessage(boc, RawMessageUtils.decode(boc.base64()).messageHash)
     }
 
     suspend fun getDetails(request: SendRequestEntity, tonWallet: TonWallet): TransactionDetails = when (tonWallet) {

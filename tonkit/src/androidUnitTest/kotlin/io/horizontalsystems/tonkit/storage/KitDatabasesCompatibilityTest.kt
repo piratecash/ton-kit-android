@@ -21,7 +21,7 @@ class KitDatabasesCompatibilityTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun kitDatabase_version2Fixture_allValuesMatchWhatWasWritten() = runBlocking {
+    fun kitDatabase_version2Fixture_migratesTo3AndKeepsValues() = runBlocking {
         val database = kitDatabase(TonV2Fixture.KIT_V2_RESOURCE)
         try {
             TonV2Fixture.assertKitContents(database)
@@ -31,7 +31,7 @@ class KitDatabasesCompatibilityTest {
     }
 
     @Test
-    fun kitDatabase_version1Fixture_migratesTo2AndKeepsValues() = runBlocking {
+    fun kitDatabase_version1Fixture_migratesTo3AndKeepsValues() = runBlocking {
         val database = kitDatabase(TonV2Fixture.KIT_V1_RESOURCE)
         try {
             TonV2Fixture.assertKitContents(database, expectedRecords = emptyList())

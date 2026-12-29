@@ -1,12 +1,15 @@
 package io.horizontalsystems.tonkit.core
 
 import com.tonapps.blockchain.ton.contract.HashSigner
+import com.tonapps.blockchain.ton.extensions.base64
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
 import io.horizontalsystems.tonkit.models.Network
+import io.horizontalsystems.tonkit.models.SignedTonMessage
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,8 +18,8 @@ import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
 /**
- * Proves the offline signing overloads make no network call: every [FakeApi]
- * method throws, so any api touch fails the test immediately.
+ * Proves the offline signing overloads make no network call: every method of the shared [FakeApi]
+ * throws, so any api touch fails the test immediately.
  */
 class TransactionSenderOfflineTest {
     private val api = FakeApi(throwOnAnyCall = IllegalStateException("network call on offline path"))
@@ -121,6 +124,41 @@ class TransactionSenderOfflineTest {
         }
     }
 
-    private fun senderOf(version: TonWalletVersion) =
+    @Test
+    fun sign_tonTransfer_returnsHashOfItsBocWithoutSending() = signsWithoutSending { seqno ->
+        sign(recipient, TonKit.SendAmount.Amount(BigInteger.TEN), "memo", seqno = seqno)
+    }
+
+    @Test
+    fun sign_jettonTransfer_returnsHashOfItsBocWithoutSending() = signsWithoutSending { seqno ->
+        sign(sender, recipient, BigInteger.TEN, "memo", seqno = seqno)
+    }
+
+    @Test
+    fun send_signedBoc_isSentUnchanged() = runBlocking {
+        val onlineApi = FakeApi(currentSeqno = listOf(seqno))
+        val onlineSender = senderOf(TonWalletVersion.W5, onlineApi)
+        val signed = onlineSender.sign(recipient, TonKit.SendAmount.Max, null)
+
+        onlineSender.send(signed.boc)
+
+        assertEquals(listOf(signed.boc), onlineApi.sentBocs)
+    }
+
+    private fun signsWithoutSending(sign: suspend TransactionSender.(Int?) -> SignedTonMessage) = runBlocking {
+        TonWalletVersion.entries.forEach { version ->
+            val onlineApi = FakeApi(currentSeqno = listOf(seqno))
+            val signed = senderOf(version, onlineApi).sign(null)
+            val seqnoUnavailable = FakeApi(seqnoError = IllegalStateException("seqno requested"))
+            val signedWithSeqno = senderOf(version, seqnoUnavailable).sign(seqno + 1)
+
+            assertEquals(version.name, RawMessageUtils.decode(signed.boc.base64()).messageHash, signed.messageHash)
+            assertNotEquals(version.name, signed.messageHash, signedWithSeqno.messageHash)
+            assertEquals(version.name, 0, onlineApi.sendCalls + seqnoUnavailable.sendCalls)
+            assertTrue(version.name, onlineApi.estimatedBocs.isEmpty())
+        }
+    }
+
+    private fun senderOf(version: TonWalletVersion, api: FakeApi = this.api) =
         TransactionSender(api, TonWallet.FullAccess(publicKey, hashSigner, version), Network.MainNet)
 }

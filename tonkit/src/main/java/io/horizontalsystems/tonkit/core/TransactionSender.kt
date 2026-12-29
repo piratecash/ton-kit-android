@@ -1,11 +1,13 @@
 package io.horizontalsystems.tonkit.core
 
+import com.tonapps.tonkeeper.core.entities.TransferEntity
 import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
 import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Network
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
+import io.horizontalsystems.tonkit.models.SignedTonMessage
 import io.horizontalsystems.tonkit.models.TonFeeEstimate
 import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
@@ -66,8 +68,7 @@ class TransactionSender private constructor(
         comment: String?,
         encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
-        api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
+        send(sign(recipient, amount, comment, encryptCommentFor).boc)
     }
 
     suspend fun send(
@@ -77,10 +78,7 @@ class TransactionSender private constructor(
         comment: String?,
         encryptCommentFor: PublicKeyEd25519? = null,
     ) {
-        val transfer = rawTransactionBuilder.jettonTransfer(
-            jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
-        )
-        api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
+        send(sign(jettonWallet, recipient, amount, comment, encryptCommentFor).boc)
     }
 
     suspend fun send(
@@ -91,6 +89,35 @@ class TransactionSender private constructor(
     ) {
         val transfer = rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
         api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
+    }
+
+    /** Without a [seqno] the current one is requested. */
+    suspend fun sign(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage = signedMessage(
+        rawTransactionBuilder.tonTransfer(recipient, amount, comment, seqno, encryptCommentFor = encryptCommentFor)
+    )
+
+    suspend fun sign(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage = signedMessage(
+        rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, seqno, encryptCommentFor = encryptCommentFor
+        )
+    )
+
+    private suspend fun signedMessage(transfer: TransferEntity): SignedTonMessage {
+        val signed = rawTransactionBuilder.signedTransaction(transfer)
+        return SignedTonMessage(signed.bocBase64, signed.messageHash)
     }
 
     suspend fun signedTonTransaction(

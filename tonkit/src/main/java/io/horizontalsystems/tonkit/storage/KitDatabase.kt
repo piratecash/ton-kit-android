@@ -23,7 +23,7 @@ import io.horizontalsystems.tonkit.models.Tag
         Tag::class,
         RawMessageBroadcastRecord::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -54,6 +54,12 @@ abstract class KitDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE Event ADD COLUMN extMsgHash TEXT")
+            }
+        }
+
         internal fun getInstance(
             context: PlatformContext,
             name: String,
@@ -66,5 +72,5 @@ abstract class KitDatabase : RoomDatabase() {
 }
 
 internal fun RoomDatabase.Builder<KitDatabase>.kitSchemaPolicy(): RoomDatabase.Builder<KitDatabase> =
-    addMigrations(KitDatabase.MIGRATION_1_2)
+    addMigrations(KitDatabase.MIGRATION_1_2, KitDatabase.MIGRATION_2_3)
         .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
