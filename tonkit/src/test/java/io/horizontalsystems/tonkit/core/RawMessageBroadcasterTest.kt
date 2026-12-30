@@ -2,6 +2,7 @@ package io.horizontalsystems.tonkit.core
 
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
+import io.horizontalsystems.tonkit.api.BroadcastAttempts
 import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Account
 import io.horizontalsystems.tonkit.models.DnsExpiringItem
@@ -450,7 +451,7 @@ internal class FakeApi(
     private var transactionExistsCalls = 0
     private var seqnoCalls = 0
 
-    override suspend fun send(boc: String) {
+    override suspend fun send(boc: String, attempts: BroadcastAttempts?) {
         guard()
         sendCalls += 1
         sentBocs += boc

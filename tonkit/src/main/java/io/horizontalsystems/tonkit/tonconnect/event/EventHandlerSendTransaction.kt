@@ -51,11 +51,11 @@ class EventHandlerSendTransaction(
         )
     }
 
-    suspend fun approve(request: SendRequestEntity, boc: String) {
+    suspend fun approve(request: SendRequestEntity, dApp: DAppEntity, boc: String): Boolean {
         removePendingRequest(request)
 
-        tonConnectEventManager.responseToDApp(
-            request.dAppId,
+        return tonConnectEventManager.deliverToDApp(
+            dApp,
             DAppSuccessEntity(
                 id = request.tonConnectRequestId,
                 result = boc

@@ -436,6 +436,14 @@ class TonKit internal constructor(
         data object WatchOnly : WalletError()
         data object CommentEncryptionUnavailable : WalletError()
         data object InvalidComment : WalletError()
+
+        /** The broadcast failed and the message was not found on chain afterwards: it may still land. */
+        class BroadcastUnconfirmed(
+            val messageHash: String,
+            override val cause: Throwable,
+        ) : WalletError() {
+            override val message: String get() = "Broadcast of $messageHash unconfirmed"
+        }
     }
 
 //    enum SendAmount {

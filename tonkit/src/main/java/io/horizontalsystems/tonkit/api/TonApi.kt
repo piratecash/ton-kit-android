@@ -34,7 +34,7 @@ import okhttp3.OkHttpClient
 import org.ton.cell.Cell
 import java.math.BigInteger
 
-class TonApi(val network: Network, okHttpClient: OkHttpClient) : IApi {
+class TonApi(val network: Network, private val okHttpClient: OkHttpClient) : IApi {
     private val basePath = when (network) {
         MainNet -> "https://tonapi.io"
         TestNet -> "https://testnet.tonapi.io"
@@ -135,10 +135,14 @@ class TonApi(val network: Network, okHttpClient: OkHttpClient) : IApi {
     private fun Trace.feesWithChildren(): Long =
         transaction.totalFees + children.orEmpty().sumOf { it.feesWithChildren() }
 
-    override suspend fun send(boc: String): Unit = withContext(Dispatchers.IO) {
+    override suspend fun send(boc: String, attempts: BroadcastAttempts?): Unit = withContext(Dispatchers.IO) {
         val request = SendBlockchainMessageRequest(boc)
-        blockchainApi.sendBlockchainMessage(request)
+        val api = attempts?.let { BlockchainApi(basePath, okHttpClient.countingWith(it)) } ?: blockchainApi
+        api.sendBlockchainMessage(request)
     }
+
+    private fun OkHttpClient.countingWith(attempts: BroadcastAttempts): OkHttpClient =
+        newBuilder().addNetworkInterceptor(attempts.counter).build()
 
     override suspend fun transactionExistsByMessageHash(messageHash: String): Boolean = withContext(Dispatchers.IO) {
         try {

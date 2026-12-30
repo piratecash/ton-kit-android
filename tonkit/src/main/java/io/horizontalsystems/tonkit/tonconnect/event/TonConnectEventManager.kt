@@ -31,6 +31,7 @@ import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.encoding.Base64
+import kotlin.time.Duration.Companion.seconds
 
 class TonConnectEventManager(
     private val dAppManager: DAppManager,
@@ -168,10 +169,24 @@ class TonConnectEventManager(
     }
 
     fun responseToDApp(dApp: DAppEntity, response: DAppReply) {
-        val responseBody = response.toJSON().toString()
-        val encrypted = dApp.encrypt(responseBody)
-        api.tonconnectSend(dApp.publicKeyHex, dApp.clientId, base64(encrypted))
+        post(dApp, encrypted(dApp, response))
     }
+
+    /** Repeats the same encrypted bytes until the bridge takes them; false when it never did. */
+    suspend fun deliverToDApp(dApp: DAppEntity, response: DAppReply): Boolean {
+        val encrypted = encrypted(dApp, response)
+        repeat(DELIVERY_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(DELIVERY_INTERVAL)
+            if (withContext(Dispatchers.IO) { post(dApp, encrypted) }) return true
+        }
+        return false
+    }
+
+    private fun encrypted(dApp: DAppEntity, response: DAppReply): String =
+        base64(dApp.encrypt(response.toJSON().toString()))
+
+    private fun post(dApp: DAppEntity, encrypted: String): Boolean =
+        api.tonconnectSend(dApp.publicKeyHex, dApp.clientId, encrypted)
 
     suspend fun responseToDApp(dAppId: String, response: DAppReply) {
         val dApps = dAppManager.getAllFlow().first()
@@ -179,6 +194,11 @@ class TonConnectEventManager(
         if (dApp != null) {
             responseToDApp(dApp, response)
         }
+    }
+
+    private companion object {
+        const val DELIVERY_ATTEMPTS = 5
+        val DELIVERY_INTERVAL = 3.seconds
     }
 }
 

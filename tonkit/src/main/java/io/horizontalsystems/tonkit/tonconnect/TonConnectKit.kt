@@ -66,9 +66,12 @@ class TonConnectKit(
         eventHandlerSendTransaction.badRequest(request)
     }
 
-    suspend fun approve(request: SendRequestEntity, boc: String) {
-        eventHandlerSendTransaction.approve(request, boc)
-    }
+    /**
+     * Answers [dApp], the session the [request] came from. Repeats the answer while the bridge does not take it;
+     * false when it never did.
+     */
+    suspend fun approve(request: SendRequestEntity, dApp: DAppEntity, boc: String): Boolean =
+        eventHandlerSendTransaction.approve(request, dApp, boc)
 
     suspend fun disconnect(dAppEntity: DAppEntity) {
         val disconnect = object : DAppReply() {

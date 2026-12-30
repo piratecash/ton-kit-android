@@ -1,5 +1,6 @@
 package io.horizontalsystems.tonkit
 
+import io.horizontalsystems.tonkit.api.BroadcastAttempts
 import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Account
 import io.horizontalsystems.tonkit.models.DnsExpiringItem
@@ -29,7 +30,7 @@ internal class FixtureApi(var jettonBalances: List<JettonBalance>) : IApi {
         params: List<EmulateMessageToWalletRequestParamsInner>?,
     ): EmulatedFee = error("Not used")
 
-    override suspend fun send(boc: String): Unit = error("Not used")
+    override suspend fun send(boc: String, attempts: BroadcastAttempts?): Unit = error("Not used")
     override suspend fun getAccountSeqno(address: String): Int = error("Not used")
     override suspend fun transactionExistsByMessageHash(messageHash: String): Boolean = error("Not used")
 

@@ -34,10 +34,10 @@ import com.bumptech.glide.integration.compose.GlideImage
 fun TonConnectScreen(navController: NavHostController, viewModel: TonConnectViewModel) {
     val uiState = viewModel.uiState
     val sendRequest = uiState.pendingSendRequest
-    LaunchedEffect(sendRequest?.first?.id) {
-        Log.e("AAA", "TonConnectScreen: sendRequest: ${sendRequest?.first?.id}")
+    LaunchedEffect(sendRequest?.first?.request?.id) {
+        Log.e("AAA", "TonConnectScreen: sendRequest: ${sendRequest?.first?.request?.id}")
         sendRequest?.let {
-            viewModel.onRequestHandled(sendRequest.first.id)
+            viewModel.onRequestHandled(sendRequest.first.request.id)
             Log.e("AAA", "navController.navigate(TonConnectSendTransaction)")
             navController.navigate(TonConnectSendTransaction)
         }

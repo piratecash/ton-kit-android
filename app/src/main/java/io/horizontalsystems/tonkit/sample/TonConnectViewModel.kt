@@ -6,14 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import com.tonapps.wallet.data.tonconnect.entities.DAppEntity
 import io.horizontalsystems.tonkit.models.Event
+import io.horizontalsystems.tonkit.models.SignTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class TonConnectViewModel : ViewModel() {
-    private var pendingSendRequest: Pair<SendRequestEntity, Event>? = null
+    private var pendingSendRequest: Pair<SignTransaction, Event>? = null
     private var dApps: List<DAppEntity> = listOf()
     private var close = false
     private val handledRequests = mutableListOf<Int>()
@@ -41,19 +41,20 @@ class TonConnectViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.Default) {
             tonConnectKit.sendRequestFlow.collect {
                 Log.e("AAA", "first send request: ${it.request.id}")
-                it.let { it1 -> handleSendRequest(it1.request) }
+                handleSendRequest(it)
             }
         }
 
         tonConnectKit.start()
     }
 
-    private suspend fun handleSendRequest(request: SendRequestEntity) {
+    private suspend fun handleSendRequest(signTransaction: SignTransaction) {
+        val request = signTransaction.request
         if (handledRequests.contains(request.id)) return
 
         val event = tonKit.getDetails(request, App.tonWallet).event
 
-        pendingSendRequest = Pair(request, event)
+        pendingSendRequest = Pair(signTransaction, event)
         Log.e("AAA", "handleSendRequest")
         emitState()
     }
@@ -74,25 +75,26 @@ class TonConnectViewModel : ViewModel() {
 
     fun approve() {
         viewModelScope.launch(Dispatchers.Default) {
-            val (request, _) = pendingSendRequest!!
+            val (signTransaction, _) = pendingSendRequest!!
 
-            val boc = tonKit.sign(request, App.tonWallet)
+            val boc = tonKit.sign(signTransaction.request, App.tonWallet)
 
             tonKit.send(boc)
 
-            tonConnectKit.approve(request, boc)
             pendingSendRequest = null
 
             close = true
             emitState()
+
+            tonConnectKit.approve(signTransaction.request, signTransaction.dApp, boc)
         }
     }
 
     fun reject() {
         viewModelScope.launch(Dispatchers.Default) {
-            val (request, _) = pendingSendRequest!!
+            val (signTransaction, _) = pendingSendRequest!!
 
-            tonConnectKit.reject(request)
+            tonConnectKit.reject(signTransaction.request)
             pendingSendRequest = null
 
             close = true
@@ -118,6 +120,6 @@ class TonConnectViewModel : ViewModel() {
     data class UiState(
         val dApps: List<DAppEntity>,
         val close: Boolean,
-        val pendingSendRequest: Pair<SendRequestEntity, Event>?
+        val pendingSendRequest: Pair<SignTransaction, Event>?
     )
 }

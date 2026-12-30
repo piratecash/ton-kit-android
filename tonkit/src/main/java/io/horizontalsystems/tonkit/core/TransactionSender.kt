@@ -1,14 +1,18 @@
 package io.horizontalsystems.tonkit.core
 
+import com.tonapps.blockchain.ton.extensions.base64
 import com.tonapps.tonkeeper.core.entities.TransferEntity
 import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
+import io.horizontalsystems.tonkit.api.BroadcastAttempts
 import io.horizontalsystems.tonkit.api.IApi
 import io.horizontalsystems.tonkit.models.Network
 import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
 import io.horizontalsystems.tonkit.models.SignedTonMessage
 import io.horizontalsystems.tonkit.models.TonFeeEstimate
+import io.tonapi.infrastructure.ClientException
+import kotlinx.coroutines.CancellationException
 import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
@@ -21,6 +25,8 @@ class TransactionSender private constructor(
 
     internal constructor(api: IApi, tonWallet: TonWallet.ExternalSigner, network: Network) :
         this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network), tonWallet.deviceSigner))
+
+    private val deliveryCheck = DeliveryCheck(api)
 
     suspend fun estimateFee(
         recipient: FriendlyAddress,
@@ -88,7 +94,7 @@ class TransactionSender private constructor(
         encryptCommentFor: PublicKeyEd25519? = null,
     ) {
         val transfer = rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
-        api.send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
+        send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
     }
 
     /** Without a [seqno] the current one is requested. */
@@ -200,7 +206,34 @@ class TransactionSender private constructor(
 
     suspend fun getRawTime(): Int = api.getRawTime()
 
+    /** Sends a Base64 [boc]. [TonKit.WalletError.BroadcastUnconfirmed]: it may still land. Any other error: it was not sent. */
     suspend fun send(boc: String) {
-        api.send(boc)
+        val messageHash = RawMessageUtils.decode(boc.base64()).messageHash
+        val attempts = BroadcastAttempts()
+        try {
+            api.send(boc, attempts)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            resolveFailure(error, attempts.count, messageHash)
+        }
+    }
+
+    /** Returns when the message turned out to be on chain. */
+    private suspend fun resolveFailure(error: Throwable, attempts: Int, messageHash: String) {
+        if (attempts == 0) throw error
+        // With more than one POST the refusal may answer a repeat of a message already taken.
+        if (attempts == 1 && error.isRefusal()) {
+            if (!deliveryCheck.isOnChain(messageHash)) throw error
+        } else if (!deliveryCheck.awaitOnChain(messageHash)) {
+            throw TonKit.WalletError.BroadcastUnconfirmed(messageHash, error)
+        }
+    }
+
+    /** "Cannot apply external message to current state". A 400 is no proof: it is also the answer to a duplicate. */
+    private fun Throwable.isRefusal() = this is ClientException && statusCode == HTTP_NOT_ACCEPTABLE
+
+    private companion object {
+        const val HTTP_NOT_ACCEPTABLE = 406
     }
 }

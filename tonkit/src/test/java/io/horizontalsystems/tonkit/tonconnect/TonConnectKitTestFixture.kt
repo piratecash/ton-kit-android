@@ -21,7 +21,7 @@ internal fun tonConnectKit(
     val dAppManager = DAppManager(InMemoryDAppDao(dApps))
     val api = API(logger, bridgeUrl, OkHttpClient())
     val eventManager = TonConnectEventManager(dAppManager, api, LocalStorage(EmptyKeyValueDao()), logger)
-    val sendTransactionHandler = EventHandlerSendTransaction(eventManager, UnusedSendRequestDao())
+    val sendTransactionHandler = EventHandlerSendTransaction(eventManager, FakeSendRequestDao())
     return TonConnectKit(logger, dAppManager, eventManager, api, sendTransactionHandler, "test", "1")
 }
 
@@ -45,7 +45,7 @@ private class EmptyKeyValueDao : KeyValueDao {
     override suspend fun getByKey(k: String): KeyValue? = null
 }
 
-private class UnusedSendRequestDao : SendRequestDao {
+private class FakeSendRequestDao : SendRequestDao {
     override suspend fun save(entity: SendRequestEntity) = throw UnsupportedOperationException()
-    override suspend fun delete(entity: SendRequestEntity) = throw UnsupportedOperationException()
+    override suspend fun delete(entity: SendRequestEntity) = Unit
 }

@@ -28,7 +28,8 @@ interface IApi {
     suspend fun getJettonInfo(address: Address): Jetton
     suspend fun getRawTime(): Int
     suspend fun estimateFee(boc: String, params: List<EmulateMessageToWalletRequestParamsInner>?): EmulatedFee
-    suspend fun send(boc: String)
+    /** After a failure [attempts] tells whether the network may hold the message. */
+    suspend fun send(boc: String, attempts: BroadcastAttempts? = null)
     suspend fun getAccountSeqno(address: String): Int
     suspend fun transactionExistsByMessageHash(messageHash: String): Boolean
     suspend fun getAccountNftItems(address: Address, limit: Int): List<NftItem>
