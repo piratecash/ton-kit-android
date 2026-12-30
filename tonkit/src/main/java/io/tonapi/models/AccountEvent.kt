@@ -32,6 +32,7 @@ import com.squareup.moshi.JsonClass
  * @param lt 
  * @param inProgress Event is not finished yet. Transactions still happening
  * @param extra TODO
+ * @param extMsgHash Hash of the normalized external message which started the trace
  */
 
 
@@ -62,7 +63,11 @@ data class AccountEvent (
 
     /* TODO */
     @Json(name = "extra")
-    val extra: kotlin.Long
+    val extra: kotlin.Long,
+
+    /* Hash of the normalized external message which started the trace */
+    @Json(name = "ext_msg_hash")
+    val extMsgHash: kotlin.String? = null
 
 ) {
 

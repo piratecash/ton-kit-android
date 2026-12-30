@@ -1,156 +1,239 @@
 package io.horizontalsystems.tonkit.core
 
-import com.tonapps.blockchain.ton.contract.WalletVersion
-import com.tonapps.blockchain.ton.extensions.EmptyPrivateKeyEd25519
 import com.tonapps.blockchain.ton.extensions.base64
-import com.tonapps.icu.Coins
 import com.tonapps.tonkeeper.core.entities.TransferEntity
-import com.tonapps.wallet.api.entity.BalanceEntity
-import com.tonapps.wallet.data.account.Wallet
-import com.tonapps.wallet.data.account.entities.WalletEntity
+import com.tonapps.wallet.data.core.entity.SendRequestEntity
 import io.horizontalsystems.tonkit.Address
 import io.horizontalsystems.tonkit.FriendlyAddress
-import io.horizontalsystems.tonkit.api.TonApi
-import io.tonapi.models.EmulateMessageToWalletRequestParamsInner
-import org.ton.api.pk.PrivateKeyEd25519
+import io.horizontalsystems.tonkit.api.BroadcastAttempts
+import io.horizontalsystems.tonkit.api.IApi
+import io.horizontalsystems.tonkit.models.Network
+import io.horizontalsystems.tonkit.models.SignedRawTonTransaction
+import io.horizontalsystems.tonkit.models.SignedTonMessage
+import io.horizontalsystems.tonkit.models.TonFeeEstimate
+import io.tonapi.infrastructure.ClientException
+import kotlinx.coroutines.CancellationException
+import org.ton.kotlin.crypto.PublicKeyEd25519
 import java.math.BigInteger
 
-class TransactionSender(
-    private val api: TonApi,
-    private val sender: Address,
-    private val privateKey: PrivateKeyEd25519,
+class TransactionSender private constructor(
+    private val api: IApi,
+    private val rawTransactionBuilder: TonRawTransactionBuilder,
 ) {
-    private suspend fun safeTimeout(ttl: Long = 5 * 60) = try {
-        val rawTime = api.getRawTime()
-        rawTime + ttl
-    } catch(e: Throwable) {
-        System.currentTimeMillis() / 1000 + ttl
-    }
+    constructor(api: IApi, tonWallet: TonWallet.FullAccess, network: Network) :
+        this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network), null, tonWallet.commentPrivateKey))
 
-    suspend fun estimateFee(recipient: FriendlyAddress, amount: TonKit.SendAmount, comment: String?): BigInteger {
-        val value: BigInteger
-        val isMax: Boolean
+    internal constructor(api: IApi, tonWallet: TonWallet.ExternalSigner, network: Network) :
+        this(api, TonRawTransactionBuilder(api, tonWallet.walletEntity(network), tonWallet.deviceSigner))
 
-        when (amount) {
-            is TonKit.SendAmount.Amount -> {
-                value = amount.value
-                isMax = false
-            }
-            TonKit.SendAmount.Max -> {
-                value = BigInteger.ZERO
-                isMax = true
-            }
-        }
+    private val deliveryCheck = DeliveryCheck(api)
 
-        val transfer = getTonTransferEntity(
-            value,
-            isMax,
-            recipient,
-            comment,
-            sender.toRaw(),
-            true
+    suspend fun estimateFee(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): TonFeeEstimate {
+        return rawTransactionBuilder.estimateFee(
+            rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
         )
-        val message = transfer.toSignedMessage(EmptyPrivateKeyEd25519)
-        val params = listOf(EmulateMessageToWalletRequestParamsInner(sender.toRaw(), 1_000_000_000))
-
-        return api.estimateFee(message.base64(), params)
     }
 
-    private suspend fun getTonTransferEntity(
-        value: BigInteger,
-        isMax: Boolean,
+    suspend fun estimateFee(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): TonFeeEstimate {
+        return rawTransactionBuilder.estimateFee(
+            rawTransactionBuilder.jettonTransfer(
+                jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
+            )
+        )
+    }
+
+    suspend fun estimateFee(
+        nft: Address,
         recipient: FriendlyAddress,
         comment: String?,
-        walletAddress: String,
-        isTon: Boolean,
-    ): TransferEntity {
-        val seqno = api.getAccountSeqno(sender)
-        val timeout = safeTimeout()
-
-        val walletEntity = WalletEntity(
-            id = "id",
-            publicKey = privateKey.publicKey(),
-            type = Wallet.Type.Default,
-            version = WalletVersion.V4R2,
-            label = Wallet.Label("", "", 0),
-            ledger = null
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): TonFeeEstimate {
+        return rawTransactionBuilder.estimateFee(
+            rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
         )
-
-        // Using Coins.DEFAULT_DECIMALS for jetton instead of its own decimals is ok.
-        // At the end amount will be converted to long using the same Coins.DEFAULT_DECIMALS
-        val transfer = TransferEntity.Builder(walletEntity)
-            .setSeqno(seqno)
-            .setAmount(Coins.of(value.toBigDecimal(Coins.DEFAULT_DECIMALS)))
-            .setMax(isMax)
-            .setDestination(recipient.addrStd)
-            .setBounceable(recipient.isBounceable)
-            .setComment(comment)
-            .setValidUntil(timeout)
-            .setToken(BalanceEntity(isTon, walletAddress))
-            .build()
-        return transfer
     }
 
-    suspend fun estimateFee(jettonWallet: Address, recipient: FriendlyAddress, amount: BigInteger, comment: String?): BigInteger {
-        val transfer = getTonTransferEntity(
-            amount,
-            false,
-            recipient,
-            comment,
-            jettonWallet.toRaw(),
-            false
-        )
-        val message = transfer.toSignedMessage(EmptyPrivateKeyEd25519)
-        val params = listOf(EmulateMessageToWalletRequestParamsInner(sender.toRaw(), 1_000_000_000))
-
-        return api.estimateFee(message.base64(), params)
-
+    suspend fun estimateFee(request: SendRequestEntity): TonFeeEstimate {
+        return rawTransactionBuilder.estimateFee(request.transfers)
     }
 
-    suspend fun send(recipient: FriendlyAddress, amount: TonKit.SendAmount, comment: String?) {
-        val value: BigInteger
-        val isMax: Boolean
-
-        when (amount) {
-            is TonKit.SendAmount.Amount -> {
-                value = amount.value
-                isMax = false
-            }
-            TonKit.SendAmount.Max -> {
-                value = BigInteger.ZERO
-                isMax = true
-            }
-        }
-
-        val transfer = getTonTransferEntity(
-            value,
-            isMax,
-            recipient,
-            comment,
-            sender.toRaw(),
-            true
-        )
-        val message = transfer.toSignedMessage(privateKey)
-
-        api.send(message.base64())
+    suspend fun send(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ) {
+        send(sign(recipient, amount, comment, encryptCommentFor).boc)
     }
 
-    suspend fun send(jettonWallet: Address, recipient: FriendlyAddress, amount: BigInteger, comment: String?) {
-        val transfer = getTonTransferEntity(
-            amount,
-            false,
-            recipient,
-            comment,
-            jettonWallet.toRaw(),
-            false
-        )
-        val message = transfer.toSignedMessage(privateKey)
-
-        api.send(message.base64())
+    suspend fun send(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ) {
+        send(sign(jettonWallet, recipient, amount, comment, encryptCommentFor).boc)
     }
 
+    suspend fun send(
+        nft: Address,
+        recipient: FriendlyAddress,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ) {
+        val transfer = rawTransactionBuilder.nftTransfer(nft, recipient, comment, encryptCommentFor = encryptCommentFor)
+        send(rawTransactionBuilder.signedTransaction(transfer).bocBase64)
+    }
+
+    /** Without a [seqno] the current one is requested. */
+    suspend fun sign(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage = signedMessage(
+        rawTransactionBuilder.tonTransfer(recipient, amount, comment, seqno, encryptCommentFor = encryptCommentFor)
+    )
+
+    suspend fun sign(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+        seqno: Int? = null,
+    ): SignedTonMessage = signedMessage(
+        rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, seqno, encryptCommentFor = encryptCommentFor
+        )
+    )
+
+    private suspend fun signedMessage(transfer: TransferEntity): SignedTonMessage {
+        val signed = rawTransactionBuilder.signedTransaction(transfer)
+        return SignedTonMessage(signed.bocBase64, signed.messageHash)
+    }
+
+    suspend fun signedTonTransaction(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): SignedRawTonTransaction {
+        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, encryptCommentFor = encryptCommentFor)
+        return rawTransactionBuilder.signedTransaction(
+            transfer = transfer,
+            fee = rawTransactionBuilder.estimateFee(transfer).fee,
+        )
+    }
+
+    suspend fun signedJettonTransaction(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): SignedRawTonTransaction {
+        val transfer = rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, encryptCommentFor = encryptCommentFor
+        )
+        return rawTransactionBuilder.signedTransaction(
+            transfer = transfer,
+            fee = rawTransactionBuilder.estimateFee(transfer).fee,
+        )
+    }
+
+    /**
+     * Builds and signs a TON transfer fully offline: no network call is made.
+     *
+     * [seqno] and [validUntil] must come from an anchor captured while online.
+     * [fee] is display-only — it is echoed into the result and is not part of
+     * the signed message.
+     *
+     * Offline signing is forbidden for an undeployed wallet (seqno == 0): the
+     * v4R2 and W5 deploy transactions carry 32 one-bits instead of validUntil,
+     * so the signed message would never expire while the result reported the
+     * requested validUntil. Send the first transaction online.
+     */
+    suspend fun signedTonTransaction(
+        recipient: FriendlyAddress,
+        amount: TonKit.SendAmount,
+        comment: String?,
+        seqno: Int,
+        validUntil: Long,
+        fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): SignedRawTonTransaction {
+        require(seqno > 0) { "Offline signing requires a deployed wallet (seqno > 0)" }
+        val transfer = rawTransactionBuilder.tonTransfer(recipient, amount, comment, seqno, validUntil, encryptCommentFor)
+        return rawTransactionBuilder.signedTransaction(transfer, fee)
+    }
+
+    /**
+     * Builds and signs a jetton transfer fully offline: no network call is made.
+     * See the TON overload above for the [seqno]/[validUntil]/[fee] contract.
+     */
+    suspend fun signedJettonTransaction(
+        jettonWallet: Address,
+        recipient: FriendlyAddress,
+        amount: BigInteger,
+        comment: String?,
+        seqno: Int,
+        validUntil: Long,
+        fee: BigInteger,
+        encryptCommentFor: PublicKeyEd25519? = null,
+    ): SignedRawTonTransaction {
+        require(seqno > 0) { "Offline signing requires a deployed wallet (seqno > 0)" }
+        val transfer = rawTransactionBuilder.jettonTransfer(
+            jettonWallet, recipient, amount, comment, seqno, validUntil, encryptCommentFor
+        )
+        return rawTransactionBuilder.signedTransaction(transfer, fee)
+    }
+
+    suspend fun getAccountSeqno(): Int = api.getAccountSeqno(rawTransactionBuilder.sender)
+
+    suspend fun getRawTime(): Int = api.getRawTime()
+
+    /** Sends a Base64 [boc]. [TonKit.WalletError.BroadcastUnconfirmed]: it may still land. Any other error: it was not sent. */
     suspend fun send(boc: String) {
-        api.send(boc)
+        val messageHash = RawMessageUtils.decode(boc.base64()).messageHash
+        val attempts = BroadcastAttempts()
+        try {
+            api.send(boc, attempts)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            resolveFailure(error, attempts.count, messageHash)
+        }
+    }
 
+    /** Returns when the message turned out to be on chain. */
+    private suspend fun resolveFailure(error: Throwable, attempts: Int, messageHash: String) {
+        if (attempts == 0) throw error
+        // With more than one POST the refusal may answer a repeat of a message already taken.
+        if (attempts == 1 && error.isRefusal()) {
+            if (!deliveryCheck.isOnChain(messageHash)) throw error
+        } else if (!deliveryCheck.awaitOnChain(messageHash)) {
+            throw TonKit.WalletError.BroadcastUnconfirmed(messageHash, error)
+        }
+    }
+
+    /** "Cannot apply external message to current state". A 400 is no proof: it is also the answer to a duplicate. */
+    private fun Throwable.isRefusal() = this is ClientException && statusCode == HTTP_NOT_ACCEPTABLE
+
+    private companion object {
+        const val HTTP_NOT_ACCEPTABLE = 406
     }
 }
